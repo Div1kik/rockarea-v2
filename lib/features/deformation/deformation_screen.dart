@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'lithotype_db.dart';
+import 'calibration_compare_screen.dart';
 
 class IndentorTrial {
   double p1Kn;
@@ -414,6 +415,19 @@ class _DeformationModuleScreenState extends State<DeformationModuleScreen> {
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
         title: const Text('Деформационные характеристики'),
+        actions: [
+          TextButton.icon(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const CalibrationCompareScreen()),
+            ),
+            icon: const Icon(Icons.compare_arrows, size: 18, color: Color(0xFF2563EB)),
+            label: const Text(
+              'Сравнить',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF2563EB)),
+            ),
+          ),
+        ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         backgroundColor: const Color(0xFF2563EB),
