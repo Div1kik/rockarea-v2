@@ -9,7 +9,7 @@ class ContourDetector {
     required double normX,
     required double normY,
   }) {
-    const int maxDim = 820;
+    const int maxDim = 1100;
     final double scale = (image.width > image.height)
         ? maxDim / image.width
         : maxDim / image.height;
@@ -36,7 +36,7 @@ class ContourDetector {
       }
     }
 
-    // Легкий 3x3 blur по яркости для подавления зернистости бумаги
+    // Мягкий 3x3 blur по яркости для подавления зернистости бумаги без потери тонкой линии
     final List<List<double>> smoothLum = List.generate(th, (y) => List<double>.from(lumMap[y]));
     for (int y = 1; y < th - 1; y++) {
       for (int x = 1; x < tw - 1; x++) {
@@ -56,16 +56,16 @@ class ContourDetector {
     // 1. Локальная оценка яркости и цветности бумаги вокруг точки касания
     final List<double> paperLums = [];
     final List<double> paperChroma = [];
-    for (int dy = -110; dy <= 110; dy += 7) {
-      for (int dx = -110; dx <= 110; dx += 7) {
+    for (int dy = -120; dy <= 120; dy += 8) {
+      for (int dx = -120; dx <= 120; dx += 8) {
         final distSq = dx * dx + dy * dy;
-        if (distSq < 2000 || distSq > 12100) continue;
+        if (distSq < 2500 || distSq > 14400) continue;
         final px = startX + dx;
         final py = startY + dy;
         if (px < 2 || px >= tw - 2 || py < 2 || py >= th - 2) continue;
 
         final lum = smoothLum[py][px];
-        if (lum > 105) {
+        if (lum > 100) {
           paperLums.add(lum);
           paperChroma.add(chromaMap[py][px]);
         }
@@ -84,8 +84,8 @@ class ContourDetector {
     final double centerLum = smoothLum[startY][startX];
     final double centerChroma = chromaMap[startY][startX];
 
-    final bool isPaperInside = (centerLum - localPaperLum).abs() < 24.0 &&
-        (centerChroma - localPaperChroma).abs() < 12.0;
+    final bool isPaperInside = (centerLum - localPaperLum).abs() < 28.0 &&
+        (centerChroma - localPaperChroma).abs() < 14.0;
 
     if (isPaperInside) {
       return _extractHandDrawnMultiPass(
@@ -94,7 +94,6 @@ class ContourDetector {
         th: th,
         startX: startX,
         startY: startY,
-        localPaperLum: localPaperLum,
         normX: normX,
         normY: normY,
       );
@@ -132,7 +131,7 @@ class ContourDetector {
     const dirsX = [1, -1, 0, 0];
     const dirsY = [0, 0, 1, -1];
 
-    while (queue.isNotEmpty && pixelCount < 140000) {
+    while (queue.isNotEmpty && pixelCount < 220000) {
       final curr = queue.removeLast();
       pixelCount++;
 
@@ -152,49 +151,52 @@ class ContourDetector {
       }
     }
 
-    if (pixelCount < 25) return _fallbackBox(normX, normY);
+    if (pixelCount < 35) return _fallbackBox(normX, normY);
     return _traceAndSmoothMask(mask, tw, th, minX, minY, maxX, maxY, normX, normY, isHandDrawn: false);
   }
 
-  /// Многоуровневая эскалация чувствительности (3 прохода), чтобы поймать даже очень тонкий карандаш
+  /// Детектор карандашных/ручных контуров, устойчивый к теням и градиенту освещения листа
   static List<Offset> _extractHandDrawnMultiPass({
     required List<List<double>> smoothLum,
     required int tw,
     required int th,
     required int startX,
     required int startY,
-    required double localPaperLum,
     required double normX,
     required double normY,
   }) {
-    // Предварительно считаем карту перепадов яркости (8 направлений + градиент Собеля)
-    final List<List<double>> edgeStrength = List.generate(th, (_) => List.filled(tw, 0.0));
+    // Вычисляем чисто локальный контраст линии (ridge detector):
+    // карандаш всегда темнее окружающей бумаги в узкой полосе 4-6 px,
+    // тогда как тень от лампы меняется плавно и дает почти нулевой перепад на 5 px.
+    final List<List<double>> ridgeStrength = List.generate(th, (_) => List.filled(tw, 0.0));
 
-    for (int y = 5; y < th - 5; y++) {
-      for (int x = 5; x < tw - 5; x++) {
+    for (int y = 6; y < th - 6; y++) {
+      for (int x = 6; x < tw - 6; x++) {
         final double lum = smoothLum[y][x];
-        // Максимальный светлый фон в радиусе 5 px по 8 направлениям
-        double localBg = lum;
-        for (int dy = -5; dy <= 5; dy += 5) {
-          for (int dx = -5; dx <= 5; dx += 5) {
-            if (dx == 0 && dy == 0) continue;
-            final v = smoothLum[y + dy][x + dx];
-            if (v > localBg) localBg = v;
-          }
-        }
-        final double drop = localBg - lum;
-        final double globalDrop = (localPaperLum - lum) * 0.45;
-        edgeStrength[y][x] = math.max(drop, globalDrop);
+
+        // Сравниваем противоположные пары вокруг пикселя (горизонталь, вертикаль, две диагонали)
+        // Линия темнее с ОБЕИХ сторон (ridge), а граница тени темнее только с одной стороны!
+        final double hRidge = math.min(smoothLum[y][x - 5], smoothLum[y][x + 5]) - lum;
+        final double vRidge = math.min(smoothLum[y - 5][x], smoothLum[y + 5][x]) - lum;
+        final double d1Ridge = math.min(smoothLum[y - 4][x - 4], smoothLum[y + 4][x + 4]) - lum;
+        final double d2Ridge = math.min(smoothLum[y - 4][x + 4], smoothLum[y + 4][x - 4]) - lum;
+
+        final double maxRidge = math.max(
+          math.max(hRidge, vRidge),
+          math.max(d1Ridge, d2Ridge),
+        );
+
+        ridgeStrength[y][x] = maxRidge > 0 ? maxRidge : 0.0;
       }
     }
 
-    // 3 попытки от нормальной линии к сверхтонкому карандашу
-    final List<double> thresholds = [6.5, 4.6, 3.3];
-    final List<int> dilateRadii = [1, 1, 2];
+    // 3 прохода: от жирной ручки/карандаша до очень тонкого карандаша
+    final List<double> thresholds = [8.5, 5.8, 4.0];
+    final List<int> dilateRadii = [1, 2, 2];
 
     for (int pass = 0; pass < thresholds.length; pass++) {
       final result = _tryFloodHandDrawn(
-        edgeStrength: edgeStrength,
+        edgeStrength: ridgeStrength,
         tw: tw,
         th: th,
         startX: startX,
@@ -224,8 +226,8 @@ class ContourDetector {
     required double normY,
   }) {
     final List<List<bool>> thickWall = List.generate(th, (_) => List.filled(tw, false));
-    for (int y = 3; y < th - 3; y++) {
-      for (int x = 3; x < tw - 3; x++) {
+    for (int y = 4; y < th - 4; y++) {
+      for (int x = 4; x < tw - 4; x++) {
         if (edgeStrength[y][x] > edgeThreshold) {
           for (int dy = -wallRadius; dy <= wallRadius; dy++) {
             for (int dx = -wallRadius; dx <= wallRadius; dx++) {
@@ -239,8 +241,8 @@ class ContourDetector {
     }
 
     // Очищаем точку старта (на случай тапа прямо на цифру внутри контура)
-    for (int dy = -5; dy <= 5; dy++) {
-      for (int dx = -5; dx <= 5; dx++) {
+    for (int dy = -6; dy <= 6; dy++) {
+      for (int dx = -6; dx <= 6; dx++) {
         final sx = (startX + dx).clamp(2, tw - 3);
         final sy = (startY + dy).clamp(2, th - 3);
         thickWall[sy][sx] = false;
@@ -273,7 +275,7 @@ class ContourDetector {
       for (int i = 0; i < 4; i++) {
         final nx = curr.x + dirsX[i];
         final ny = curr.y + dirsY[i];
-        if (nx <= 3 || nx >= tw - 4 || ny <= 3 || ny >= th - 4) continue;
+        if (nx <= 4 || nx >= tw - 5 || ny <= 4 || ny >= th - 5) continue;
         if (!filled[ny][nx] && !thickWall[ny][nx]) {
           filled[ny][nx] = true;
           queue.add(math.Point(nx, ny));
@@ -281,13 +283,13 @@ class ContourDetector {
       }
     }
 
-    if (count < 45) return null;
+    if (count < 60) return null;
 
     // Заполняем все внутренние "острова" (цифры и пометки внутри контура)
-    final int bx0 = math.max(2, minX - 5);
-    final int by0 = math.max(2, minY - 5);
-    final int bx1 = math.min(tw - 3, maxX + 5);
-    final int by1 = math.min(th - 3, maxY + 5);
+    final int bx0 = math.max(2, minX - 6);
+    final int by0 = math.max(2, minY - 6);
+    final int bx1 = math.min(tw - 3, maxX + 6);
+    final int by1 = math.min(th - 3, maxY + 6);
 
     final List<List<bool>> outside = List.generate(th, (_) => List.filled(tw, false));
     final List<math.Point<int>> outQ = [math.Point(bx0, by0)];
@@ -306,7 +308,7 @@ class ContourDetector {
       }
     }
 
-    // Точная компенсация толщины стенки (крест +-1 px + диагональ), чтобы лечь ровно по оси карандаша
+    // Компенсация толщины стенки, чтобы контур лёг точно по оси карандашной линии
     final List<List<bool>> solidMask = List.generate(th, (_) => List.filled(tw, false));
     final int compRadius = wallRadius;
     for (int y = by0; y <= by1; y++) {
@@ -345,6 +347,8 @@ class ContourDetector {
     final int bx1 = math.min(tw - 4, maxX + 4);
     final int by1 = math.min(th - 4, maxY + 4);
 
+    // Для ручных контуров не обрезаем острые углы и лучи (порог >= 3 вместо >= 4)
+    final int minNeighbors = isHandDrawn ? 3 : 4;
     final List<List<bool>> closed = List.generate(th, (_) => List.filled(tw, false));
     for (int y = by0; y <= by1; y++) {
       for (int x = bx0; x <= bx1; x++) {
@@ -354,7 +358,7 @@ class ContourDetector {
             if (mask[y + dy][x + dx]) count++;
           }
         }
-        closed[y][x] = count >= 4;
+        closed[y][x] = count >= minNeighbors;
       }
     }
 
@@ -377,7 +381,7 @@ class ContourDetector {
     math.Point<int> current = firstEdge;
     int backtrackDir = 0;
 
-    for (int step = 0; step < 9000; step++) {
+    for (int step = 0; step < 12000; step++) {
       rawContour.add(Offset(current.x.toDouble(), current.y.toDouble()));
       bool foundNext = false;
 
@@ -401,7 +405,7 @@ class ContourDetector {
 
     if (rawContour.length < 6) return _fallbackBox(normX, normY);
 
-    final simplified = _rdpSimplify(rawContour, isHandDrawn ? 2.5 : 3.2);
+    final simplified = _rdpSimplify(rawContour, isHandDrawn ? 1.6 : 2.8);
     if (simplified.length < 4) return _fallbackBox(normX, normY);
 
     final smoothed = _chaikinSmooth(simplified);
