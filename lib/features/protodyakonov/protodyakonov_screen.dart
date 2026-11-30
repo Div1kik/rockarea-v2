@@ -123,14 +123,12 @@ class ProtodyakonovRecord {
 
   List<ProtoSpecimen> get validSpecimens => specimens.where((s) => s.isValid).toList();
 
-  /// Средний коэффициент крепости f по пробе (по всем заполненным образцам)
   double get avgStrengthF {
     final valid = validSpecimens;
     if (valid.isEmpty) return 0.0;
     return valid.map((s) => s.strengthCoeffF).reduce((a, b) => a + b) / valid.length;
   }
 
-  /// Средний предел прочности Rc по пробе, МПа
   double get avgRcMpa {
     final f = avgStrengthF;
     if (f <= 0) return 0.0;
@@ -139,7 +137,6 @@ class ProtodyakonovRecord {
     return rc;
   }
 
-  /// Коэффициент вариации V (%) между образцами в пробе
   double get variationPercent {
     final valid = validSpecimens;
     if (valid.length < 2) return 0.0;
@@ -187,8 +184,9 @@ class ProtodyakonovRecord {
         condition: json['condition'] as String? ?? 'h',
         rhoDGcm3: (json['rhoDGcm3'] as num?)?.toDouble(),
         specimens: (json['specimens'] as List<dynamic>?)
-            ?.map((e) => ProtoSpecimen.fromJson(e as Map<String, dynamic>))
-            .toList(),
+            ?.map((e) => ProtoSubsample.fromJson(e as Map<String, dynamic>))
+            .toList()
+            .cast<ProtoSpecimen>(),
       );
 }
 
@@ -201,7 +199,22 @@ class ProtoStorageService {
     if (raw == null || raw.isEmpty) return [];
     try {
       final list = jsonDecode(raw) as List<dynamic>;
-      return list.map((e) => ProtodyakonovRecord.fromJson(e as Map<String, dynamic>)).toList();
+      return list.map((e) {
+        final map = e as Map<String, dynamic>;
+        return ProtodyakonovRecord(
+          id: map['id'] as String? ?? '',
+          date: map['date'] as String? ?? '',
+          cipher: map['cipher'] as String? ?? '',
+          borehole: map['borehole'] as String? ?? '',
+          interval: map['interval'] as String? ?? '',
+          lithotypeId: map['lithotypeId'] as String? ?? 'unknown_rock',
+          condition: map['condition'] as String? ?? 'h',
+          rhoDGcm3: (map['rhoDGcm3'] as num?)?.toDouble(),
+          specimens: (map['specimens'] as List<dynamic>?)
+              ?.map((s) => ProtoSpecimen.fromJson(s as Map<String, dynamic>))
+              .toList(),
+        );
+      }).toList();
     } catch (_) {
       return [];
     }
@@ -488,6 +501,14 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
   late ProtodyakonovRecord _record;
   late TextEditingController _cipherCtrl;
   late TextEditingController _rhoDCtrl;
+  late TextEditingController _bulkDropsCtrl;
+
+  // Стабильные контроллеры для активного образца (не пересоздаются при вводе цифр!)
+  List<TextEditingController> _massCtrls = [];
+  List<TextEditingController> _dropsCtrls = [];
+  late TextEditingController _dustMassCtrl;
+  late TextEditingController _dustHeightCtrl;
+
   bool _showGostGuide = false;
   int _selectedSpecimenIdx = 0;
 
@@ -506,38 +527,83 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
 
     _cipherCtrl = TextEditingController(text: _record.cipher);
     _rhoDCtrl = TextEditingController(text: _record.rhoDGcm3?.toString() ?? '');
+    _bulkDropsCtrl = TextEditingController(text: '7');
+    _dustMassCtrl = TextEditingController();
+    _dustHeightCtrl = TextEditingController();
+    _initSpecimenControllers();
+  }
+
+  void _initSpecimenControllers() {
+    for (final c in _massCtrls) {
+      c.dispose();
+    }
+    for (final c in _dropsCtrls) {
+      c.dispose();
+    }
+    if (_selectedSpecimenIdx >= _record.specimens.length) {
+      _selectedSpecimenIdx = _record.specimens.length - 1;
+    }
+    final sp = _record.specimens[_selectedSpecimenIdx];
+    _massCtrls = sp.subsamples
+        .map((s) => TextEditingController(text: s.massG > 0 ? s.massG.toString() : ''))
+        .toList();
+    _dropsCtrls = sp.subsamples
+        .map((s) => TextEditingController(text: s.dropsN > 0 ? s.dropsN.toString() : ''))
+        .toList();
+    _dustMassCtrl.text = (sp.totalDustMassG != null && sp.totalDustMassG! > 0)
+        ? sp.totalDustMassG.toString()
+        : '';
+    _dustHeightCtrl.text = sp.totalDustHeightMm > 0 ? sp.totalDustHeightMm.toString() : '';
   }
 
   @override
   void dispose() {
     _cipherCtrl.dispose();
     _rhoDCtrl.dispose();
+    _bulkDropsCtrl.dispose();
+    for (final c in _massCtrls) {
+      c.dispose();
+    }
+    for (final c in _dropsCtrls) {
+      c.dispose();
+    }
+    _dustMassCtrl.dispose();
+    _dustHeightCtrl.dispose();
     super.dispose();
   }
 
-  void _syncInputs() {
+  void _syncHeader() {
     _record.cipher = _cipherCtrl.text.trim();
     _record.rhoDGcm3 = double.tryParse(_rhoDCtrl.text.replaceAll(',', '.'));
   }
 
-  void _applyDropsToSpecimen(ProtoSpecimen sp, int drops) {
+  void _applyDropsToAllSpecimens(int drops) {
+    if (drops <= 0) return;
     setState(() {
-      for (final s in sp.subsamples) {
-        s.dropsN = drops;
+      for (final sp in _record.specimens) {
+        for (final s in sp.subsamples) {
+          s.dropsN = drops;
+        }
+      }
+      for (final c in _dropsCtrls) {
+        c.text = drops.toString();
       }
     });
   }
 
   void _applyMassToSpecimen(ProtoSpecimen sp, double mass) {
     setState(() {
-      for (final s in sp.subsamples) {
-        s.massG = mass;
+      for (int i = 0; i < sp.subsamples.length; i++) {
+        sp.subsamples[i].massG = mass;
+        if (i < _massCtrls.length) {
+          _massCtrls[i].text = mass.toString();
+        }
       }
     });
   }
 
   Future<void> _save() async {
-    _syncInputs();
+    _syncHeader();
     await ProtoStorageService.saveRecord(_record);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -548,7 +614,7 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    _syncInputs();
+    _syncHeader();
     if (_selectedSpecimenIdx >= _record.specimens.length) {
       _selectedSpecimenIdx = _record.specimens.length - 1;
     }
@@ -628,7 +694,10 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
                       isDense: true,
                     ),
                     items: LithotypeDatabase.profiles
-                        .map((p) => DropdownMenuItem(value: p.id, child: Text(p.name, style: const TextStyle(fontSize: 13))))
+                        .map((p) => DropdownMenuItem(
+                              value: p.id,
+                              child: Text(p.name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                            ))
                         .toList(),
                     onChanged: (val) {
                       if (val != null) setState(() => _record.lithotypeId = val);
@@ -653,11 +722,12 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
                       Expanded(
                         child: DropdownButtonFormField<String>(
                           value: _record.condition,
+                          isExpanded: true,
                           decoration: const InputDecoration(labelText: 'Состояние', border: OutlineInputBorder(), isDense: true),
                           items: const [
-                            DropdownMenuItem(value: 'h', child: Text('h — сухая')),
-                            DropdownMenuItem(value: 'n', child: Text('n — естеств.')),
-                            DropdownMenuItem(value: 'w', child: Text('w — водонас.')),
+                            DropdownMenuItem(value: 'h', child: Text('h — сухая', overflow: TextOverflow.ellipsis)),
+                            DropdownMenuItem(value: 'n', child: Text('n — естеств.', overflow: TextOverflow.ellipsis)),
+                            DropdownMenuItem(value: 'w', child: Text('w — водонас.', overflow: TextOverflow.ellipsis)),
                           ],
                           onChanged: (v) {
                             if (v != null) setState(() => _record.condition = v);
@@ -672,7 +742,7 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
           ),
           const SizedBox(height: 14),
 
-          // Переключатель 4 образцов внутри пробы
+          // Переключатель образцов внутри пробы
           Row(
             children: [
               const Expanded(
@@ -686,6 +756,7 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
                   setState(() {
                     _record.specimens.add(ProtoSpecimen(label: 'Образец ${_record.specimens.length + 1}'));
                     _selectedSpecimenIdx = _record.specimens.length - 1;
+                    _initSpecimenControllers();
                   });
                 },
                 icon: const Icon(Icons.add, size: 16),
@@ -716,7 +787,12 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
                             : (hasData ? const Color(0xFF059669) : const Color(0xFF334155)),
                       ),
                     ),
-                    onSelected: (_) => setState(() => _selectedSpecimenIdx = idx),
+                    onSelected: (_) {
+                      setState(() {
+                        _selectedSpecimenIdx = idx;
+                        _initSpecimenControllers();
+                      });
+                    },
                   ),
                 );
               }),
@@ -751,40 +827,75 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
                               if (_selectedSpecimenIdx >= _record.specimens.length) {
                                 _selectedSpecimenIdx = _record.specimens.length - 1;
                               }
+                              _initSpecimenControllers();
                             });
                           },
                         ),
                     ],
                   ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
+                  const SizedBox(height: 8),
+
+                  // Изменяемое поле ударов ко всем навескам разом + быстрая масса
+                  Row(
                     children: [
-                      ActionChip(
-                        label: Text('Всем ${_record.recommendedMassG.toStringAsFixed(0)} г', style: const TextStyle(fontSize: 11)),
-                        onPressed: () => _applyMassToSpecimen(
-                          activeSp,
-                          double.parse(_record.recommendedMassG.toStringAsFixed(1)),
+                      SizedBox(
+                        width: 112,
+                        child: TextField(
+                          controller: _bulkDropsCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Ударов (всем)',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          ),
+                          onChanged: (v) {
+                            final n = int.tryParse(v.trim());
+                            if (n != null && n > 0) {
+                              _applyDropsToAllSpecimens(n);
+                            }
+                          },
                         ),
                       ),
-                      ActionChip(
-                        label: const Text('Всем 5 уд.', style: TextStyle(fontSize: 11)),
-                        onPressed: () => _applyDropsToSpecimen(activeSp, 5),
+                      const SizedBox(width: 6),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFFF97316),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
+                        onPressed: () {
+                          final n = int.tryParse(_bulkDropsCtrl.text.trim());
+                          if (n != null && n > 0) {
+                            _applyDropsToAllSpecimens(n);
+                          }
+                        },
+                        child: const Text('Применить', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                       ),
-                      ActionChip(
-                        label: const Text('Всем 10 уд.', style: TextStyle(fontSize: 11)),
-                        onPressed: () => _applyDropsToSpecimen(activeSp, 10),
-                      ),
-                      ActionChip(
-                        label: const Text('Всем 15 уд.', style: TextStyle(fontSize: 11)),
-                        onPressed: () => _applyDropsToSpecimen(activeSp, 15),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                          onPressed: () => _applyMassToSpecimen(
+                            activeSp,
+                            double.parse(_record.recommendedMassG.toStringAsFixed(1)),
+                          ),
+                          child: Text(
+                            'Всем ${_record.recommendedMassG.toStringAsFixed(0)} г',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                          ),
+                        ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
 
-                  // 5 строк навесок
+                  // 5 строк навесок со стабильными контроллерами (фокус не сбрасывается!)
                   for (int i = 0; i < activeSp.subsamples.length; i++)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
@@ -798,10 +909,10 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
                             ),
                           ),
                           Expanded(
-                            child: TextFormField(
-                              key: ValueKey('sp_${_selectedSpecimenIdx}_m_${i}_${activeSp.subsamples[i].massG}'),
-                              initialValue: activeSp.subsamples[i].massG.toString(),
+                            child: TextField(
+                              controller: _massCtrls[i],
                               keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              textInputAction: TextInputAction.next,
                               decoration: const InputDecoration(
                                 labelText: 'Масса, г',
                                 border: OutlineInputBorder(),
@@ -811,17 +922,17 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
                               onChanged: (v) {
                                 setState(() {
                                   activeSp.subsamples[i].massG =
-                                      double.tryParse(v.replaceAll(',', '.')) ?? activeSp.subsamples[i].massG;
+                                      double.tryParse(v.replaceAll(',', '.')) ?? 0.0;
                                 });
                               },
                             ),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: TextFormField(
-                              key: ValueKey('sp_${_selectedSpecimenIdx}_n_${i}_${activeSp.subsamples[i].dropsN}'),
-                              initialValue: activeSp.subsamples[i].dropsN.toString(),
+                            child: TextField(
+                              controller: _dropsCtrls[i],
                               keyboardType: TextInputType.number,
+                              textInputAction: TextInputAction.next,
                               decoration: const InputDecoration(
                                 labelText: 'Ударов n',
                                 border: OutlineInputBorder(),
@@ -848,12 +959,10 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
                   Row(
                     children: [
                       Expanded(
-                        child: TextFormField(
-                          key: ValueKey('sp_${_selectedSpecimenIdx}_dust_m'),
-                          initialValue: activeSp.totalDustMassG != null && activeSp.totalDustMassG! > 0
-                              ? activeSp.totalDustMassG.toString()
-                              : '',
+                        child: TextField(
+                          controller: _dustMassCtrl,
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          textInputAction: TextInputAction.next,
                           decoration: const InputDecoration(
                             labelText: 'Масса пыли, г',
                             border: OutlineInputBorder(),
@@ -868,10 +977,10 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
                       ),
                       const SizedBox(width: 10),
                       Expanded(
-                        child: TextFormField(
-                          key: ValueKey('sp_${_selectedSpecimenIdx}_dust_l'),
-                          initialValue: activeSp.totalDustHeightMm > 0 ? activeSp.totalDustHeightMm.toString() : '',
+                        child: TextField(
+                          controller: _dustHeightCtrl,
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          textInputAction: TextInputAction.done,
                           decoration: const InputDecoration(
                             labelText: 'Высота пыли l, мм',
                             border: OutlineInputBorder(),
@@ -923,7 +1032,7 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
           ),
           const SizedBox(height: 14),
 
-          // Сводный итог по всей пробе (по всем 4 образцам)
+          // Сводный итог по всей пробе
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
