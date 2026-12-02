@@ -1,13 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../deformation/lithotype_db.dart';
 
-/// Один образец в серии по Протодьяконову (навеска 40–60 г — ориентир)
+/// Один образец в пробе по Протодьяконову (навеска 40–60 г — ориентир)
 class ProtoSpecimen {
   String label;
   int dropsN;           // Количество ударов n
@@ -21,19 +20,8 @@ class ProtoSpecimen {
 
   bool get isValid => dropsN > 0 && dustHeightMm > 0;
 
-  /// Удельная высота столбика пыли на 1 удар: l / n (мм/уд.)
-  double get heightPerDropMm => dropsN > 0 ? dustHeightMm / dropsN : 0.0;
-
-  /// Коэффициент крепости f (при стандартном объемомере Ø 23 мм и гире 2.4 кг / 600 мм: f = 20 * n / l)
-  double get strengthCoeffF => isValid ? (20.0 * dropsN) / dustHeightMm : 0.0;
-
-  double estimatedRcMpa(double softeningFactor, bool isWaterSaturated) {
-    final f = strengthCoeffF;
-    if (f <= 0) return 0.0;
-    double rc = f * 10.0;
-    if (isWaterSaturated) rc *= softeningFactor;
-    return rc;
-  }
+  /// Основной расчёт: высота столбика делится на количество ударов (l / n, мм/уд.)
+  double get heightPerDropMm => isValid ? dustHeightMm / dropsN : 0.0;
 
   Map<String, dynamic> toJson() => {
         'label': label,
@@ -77,37 +65,11 @@ class ProtodyakonovRecord {
 
   List<ProtoSpecimen> get validSpecimens => specimens.where((s) => s.isValid).toList();
 
+  /// Среднее значение (высота столбика / количество ударов) по пробе, мм/уд.
   double get avgHeightPerDropMm {
     final valid = validSpecimens;
     if (valid.isEmpty) return 0.0;
     return valid.map((s) => s.heightPerDropMm).reduce((a, b) => a + b) / valid.length;
-  }
-
-  double get avgStrengthF {
-    final valid = validSpecimens;
-    if (valid.isEmpty) return 0.0;
-    return valid.map((s) => s.strengthCoeffF).reduce((a, b) => a + b) / valid.length;
-  }
-
-  double get avgRcMpa {
-    final f = avgStrengthF;
-    if (f <= 0) return 0.0;
-    double rc = f * 10.0;
-    if (condition == 'w') rc *= lithotype.softeningFactor;
-    return rc;
-  }
-
-  double get variationPercent {
-    final valid = validSpecimens;
-    if (valid.length < 2) return 0.0;
-    final mean = avgStrengthF;
-    if (mean <= 0) return 0.0;
-    double sqSum = 0.0;
-    for (final s in valid) {
-      sqSum += math.pow(s.strengthCoeffF - mean, 2);
-    }
-    final stdDev = math.sqrt(sqSum / (valid.length - 1));
-    return (stdDev / mean) * 100.0;
   }
 
   Map<String, dynamic> toJson() => {
@@ -132,7 +94,7 @@ class ProtodyakonovRecord {
 }
 
 class ProtoStorageService {
-  static const String _key = 'rockarea_protodyakonov_records_v3';
+  static const String _key = 'rockarea_protodyakonov_records_v4';
 
   static Future<List<ProtodyakonovRecord>> getRecords() async {
     final prefs = await SharedPreferences.getInstance();
@@ -172,32 +134,22 @@ class ProtoStorageService {
     required ProtodyakonovRecord record,
   }) async {
     final sb = StringBuffer();
-    sb.write('ВЕДОМОСТЬ ПО ПРОТОДЬЯКОНОВУ (ГОСТ 21153.1-75)\r\n');
+    sb.write('ВЕДОМОСТЬ ПО ПРОТОДЬЯКОНОВУ (l / n)\r\n');
     sb.write('Шифр пробы;${record.cipher.isNotEmpty ? record.cipher : record.id};Дата;${record.date}\r\n');
     sb.write('Литотип;${record.lithotype.name};Состояние;${record.condition}\r\n');
     sb.write('\r\n');
-    sb.write(
-      'Образец;'
-      'Ударов n;'
-      'Высота столбика l, мм;'
-      'l / n, мм/уд.;'
-      'Коэф. крепости f;'
-      'Rc, МПа\r\n',
-    );
+    sb.write('Образец;Высота столбика l, мм;Ударов n;l / n, мм/уд.\r\n');
 
     for (final sp in record.specimens) {
-      final rc = sp.estimatedRcMpa(record.lithotype.softeningFactor, record.condition == 'w');
       sb.write(
         '${sp.label};'
-        '${sp.dropsN};'
         '${sp.dustHeightMm.toStringAsFixed(1)};'
-        '${sp.heightPerDropMm.toStringAsFixed(2)};'
-        '${sp.strengthCoeffF.toStringAsFixed(2)};'
-        '${rc.toStringAsFixed(1)}\r\n',
+        '${sp.dropsN};'
+        '${sp.heightPerDropMm.toStringAsFixed(2)}\r\n',
       );
     }
 
-    sb.write('\r\nСреднее l/n, мм/уд.;${record.avgHeightPerDropMm.toStringAsFixed(2)};Средний f;${record.avgStrengthF.toStringAsFixed(2)};Средний Rc, МПа;${record.avgRcMpa.toStringAsFixed(1)}\r\n');
+    sb.write('\r\nСреднее l / n, мм/уд.;${record.avgHeightPerDropMm.toStringAsFixed(2)}\r\n');
 
     final formatted = 'sep=;\r\n${sb.toString()}';
     final bytes = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(formatted)];
@@ -207,8 +159,7 @@ class ProtoStorageService {
 
     File file;
     try {
-      final downloadDir = Directory('/storage/emulated/0/Download');
-      file = File('${downloadDir.path}/$filename');
+      file = File('/storage/emulated/0/Download/$filename');
       await file.writeAsBytes(bytes, flush: true);
     } catch (_) {
       final dir = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
@@ -302,7 +253,7 @@ class _ProtodyakonovModuleScreenState extends State<ProtodyakonovModuleScreen> {
                         ),
                         const SizedBox(height: 6),
                         const Text(
-                          'Навеска 40–60 г (ориентир), вводим высоту столбика l (мм) и число ударов n.',
+                          'Навеска 40–60 г (ориентир). Высота столбика l делится на количество ударов n.',
                           textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                         ),
@@ -354,7 +305,7 @@ class _ProtodyakonovModuleScreenState extends State<ProtodyakonovModuleScreen> {
                                       borderRadius: BorderRadius.circular(6),
                                     ),
                                     child: Text(
-                                      'l/n = ${r.avgHeightPerDropMm.toStringAsFixed(2)} • f = ${r.avgStrengthF.toStringAsFixed(2)}',
+                                      'l/n = ${r.avgHeightPerDropMm.toStringAsFixed(2)} мм/уд.',
                                       style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFFEA580C)),
                                     ),
                                   ),
@@ -370,11 +321,6 @@ class _ProtodyakonovModuleScreenState extends State<ProtodyakonovModuleScreen> {
                               Text(
                                 '${r.lithotype.name} • Образцов: ${r.validSpecimens.length}/${r.specimens.length} • ${r.date}',
                                 style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                'Средний Rc = ${r.avgRcMpa.toStringAsFixed(1)} МПа',
-                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF059669)),
                               ),
                             ],
                           ),
@@ -489,8 +435,6 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
   Widget build(BuildContext context) {
     _record.cipher = _cipherCtrl.text.trim();
     final avgLn = _record.avgHeightPerDropMm;
-    final avgF = _record.avgStrengthF;
-    final avgRc = _record.avgRcMpa;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -506,7 +450,6 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
-          // Паспорт + общее число ударов (применяется ко всем разом)
           Card(
             color: Colors.white,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -516,7 +459,7 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Навеска 40–60 г (ориентир). Введите высоту столбика l и удары n.',
+                    'Навеска 40–60 г (ориентир). Расчёт: высота столбика l / удары n.',
                     style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                   ),
                   const SizedBox(height: 10),
@@ -601,7 +544,6 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
           ),
           const SizedBox(height: 12),
 
-          // Строки образцов: высота столбика l и удары n
           for (int i = 0; i < _record.specimens.length; i++)
             _buildSpecimenCard(i),
 
@@ -612,7 +554,6 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
           ),
           const SizedBox(height: 12),
 
-          // Итог по пробе
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -628,35 +569,11 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
                   style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.8),
                 ),
                 const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _metricBox(
-                        'Среднее l / n',
-                        avgLn > 0 ? '${avgLn.toStringAsFixed(2)} мм/уд.' : '—',
-                        const Color(0xFF0F172A),
-                        const Color(0xFFF1F5F9),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _metricBox(
-                        'Коэф. f',
-                        avgF > 0 ? avgF.toStringAsFixed(2) : '—',
-                        const Color(0xFFEA580C),
-                        const Color(0xFFFFF7ED),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _metricBox(
-                        'Rc',
-                        avgRc > 0 ? '${avgRc.toStringAsFixed(1)} МПа' : '—',
-                        const Color(0xFF2563EB),
-                        const Color(0xFFEFF6FF),
-                      ),
-                    ),
-                  ],
+                _metricBox(
+                  'Среднее (высота столбика / удары)',
+                  avgLn > 0 ? '${avgLn.toStringAsFixed(2)} мм/уд.' : '—',
+                  const Color(0xFFEA580C),
+                  const Color(0xFFFFF7ED),
                 ),
                 const SizedBox(height: 14),
                 SizedBox(
@@ -704,7 +621,7 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
                 const Spacer(),
                 if (sp.isValid)
                   Text(
-                    'l/n = ${sp.heightPerDropMm.toStringAsFixed(2)} • f = ${sp.strengthCoeffF.toStringAsFixed(2)}',
+                    'l / n = ${sp.heightPerDropMm.toStringAsFixed(2)} мм/уд.',
                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF059669)),
                   ),
                 if (_record.specimens.length > 1)
@@ -769,7 +686,8 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
 
   Widget _metricBox(String label, String value, Color accent, Color bg) {
     return Container(
-      padding: const EdgeInsets.all(10),
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(10),
@@ -778,9 +696,9 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: const TextStyle(fontSize: 10, color: Color(0xFF475569), fontWeight: FontWeight.w600)),
-          const SizedBox(height: 3),
-          Text(value, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: accent)),
+          Text(label, style: const TextStyle(fontSize: 11, color: Color(0xFF475569), fontWeight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          Text(value, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: accent)),
         ],
       ),
     );
