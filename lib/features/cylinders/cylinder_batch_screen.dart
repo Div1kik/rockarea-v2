@@ -129,7 +129,7 @@ class CylinderSampleRow {
 
   double? get vsMs {
     if (effectiveUsBaseMm <= 0 || tsUs == null || tsUs! <= 0) return null;
-    return (effectiveUsBaseBaseMm / tsUs!) * 1000.0;
+    return (effectiveUsBaseMm / tsUs!) * 1000.0;
   }
 
   double? get dynamicNu {
@@ -772,7 +772,6 @@ class _CylinderBatchEditorScreenState extends State<CylinderBatchEditorScreen>
       ),
       body: Column(
         children: [
-          // Компактная шапка партии
           Container(
             color: Colors.white,
             padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
@@ -851,7 +850,6 @@ class _CylinderBatchEditorScreenState extends State<CylinderBatchEditorScreen>
             ),
           ),
           const Divider(height: 1, color: Color(0xFFE2E8F0)),
-
           Expanded(
             child: TabBarView(
               controller: _tabCtrl,
@@ -890,7 +888,6 @@ class _CylinderBatchEditorScreenState extends State<CylinderBatchEditorScreen>
     );
   }
 
-  /// ВКЛАДКА 1: Компактный поточный обмер (№ отдельно, шифр пустой, d и h)
   Widget _buildGeometryTab() {
     final isComp = _record.strengthTestType == 0;
     return ListView(
@@ -1000,7 +997,6 @@ class _CylinderBatchEditorScreenState extends State<CylinderBatchEditorScreen>
     );
   }
 
-  /// ВКЛАДКА 2: Влажность (целиком m_нач / m_кон по умолчанию или в бюксе) и Плотность
   Widget _buildMoistureDensityTab() {
     final rhoS = _record.lithotype.rhoSDefault;
     final bool allWhole = _record.rows.isNotEmpty && _record.rows.every((r) => r.weighWholeSample);
@@ -1143,7 +1139,6 @@ class _CylinderBatchEditorScreenState extends State<CylinderBatchEditorScreen>
     );
   }
 
-  /// ВКЛАДКА 3: Ультразвук (компактные строки)
   Widget _buildUltrasonicTab() {
     final fallbackRho = _record.lithotype.rhoSDefault;
     return ListView(
@@ -1225,7 +1220,6 @@ class _CylinderBatchEditorScreenState extends State<CylinderBatchEditorScreen>
     );
   }
 
-  /// ВКЛАДКА 4: Пресс (компактные строки)
   Widget _buildPressTab() {
     final isComp = _record.strengthTestType == 0;
     final avgVal = _record.avgStrengthMpa;
