@@ -26,6 +26,16 @@ jobs:
           channel: 'stable'
           cache: true
 
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
       - name: Generate Android project structure
         run: flutter create . --project-name rockarea --org com.rockarea --platforms android
 
@@ -117,6 +127,8 @@ jobs:
         run: flutter pub get
 
       - name: Build APK (Debug with Fixed Key)
+        env:
+          GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.workers.max=2"
         run: flutter build apk --debug
 
       - name: Upload APK Artifact
