@@ -325,9 +325,44 @@ class CylinderBatchStorage {
     await prefs.setString(_key, jsonEncode(list.map((e) => e.toJson()).toList()));
   }
 
+  /// Кодирует строку в Windows-1251 для корректного открытия двойным кликом в русском Excel
+  static List<int> _encodeCp1251(String text) {
+    final out = <int>[];
+    for (final rune in text.runes) {
+      if (rune < 0x80) {
+        out.add(rune);
+      } else if (rune >= 0x0410 && rune <= 0x042F) {
+        out.add(0xC0 + (rune - 0x0410)); // А..Я
+      } else if (rune >= 0x0430 && rune <= 0x044F) {
+        out.add(0xE0 + (rune - 0x0430)); // а..я
+      } else if (rune == 0x0401) {
+        out.add(0xA8); // Ё
+      } else if (rune == 0x0451) {
+        out.add(0xB8); // ё
+      } else if (rune == 0x2014 || rune == 0x2013) {
+        out.add(0x2D); // — / – -> -
+      } else if (rune == 0x2022) {
+        out.add(0xB7); // •
+      } else if (rune == 0x03BD || rune == 0x03BC) {
+        out.add(0x6D); // греческие символы -> латинская m
+      } else if (rune == 0x00B2) {
+        out.add(0x32); // ² -> 2
+      } else if (rune == 0x00B3) {
+        out.add(0x33); // ³ -> 3
+      } else {
+        out.add(0x3F); // ?
+      }
+    }
+    return out;
+  }
+
+  static String _fmtNum(double? v, int decimals) =>
+      v != null ? v.toStringAsFixed(decimals).replaceAll('.', ',') : '';
+
   static Future<void> exportCsv({
     required BuildContext context,
     required CylinderBatchRecord record,
+    bool useCp1251 = true,
   }) async {
     final sb = StringBuffer();
     final testName = record.strengthTestType == 0
@@ -348,50 +383,44 @@ class CylinderBatchStorage {
       'm нач, г;'
       'm кон, г;'
       'Влажность W, %;'
-      'Плотность ρ, г/см3;'
-      'Плотн. сух. ρd, г/см3;'
+      'Плотность rho, г/см3;'
+      'Плотн. сух. rho_d, г/см3;'
       'Vp, м/с;'
       'Vs, м/с;'
       'E дин, ГПа;'
-      'ν дин;'
+      'nu дин;'
       'Нагрузка P, кН;'
-      '${record.strengthTestType == 0 ? "Прочность Rc, МПа" : "Прочность σp, МПа"};'
+      '${record.strengthTestType == 0 ? "Прочность Rc, МПа" : "Прочность sigma_p, МПа"};'
       'Среднее по партии, МПа\r\n',
     );
 
-    const int startRow = 7;
-    final int endRow = startRow + record.rows.length - 1;
+    final avgVal = record.avgStrengthMpa > 0 ? record.avgStrengthMpa.toStringAsFixed(1).replaceAll('.', ',') : '';
 
     for (int i = 0; i < record.rows.length; i++) {
       final r = record.rows[i];
-      final rowIdx = startRow + i;
-      final mInitStr = r.initialMassG != null ? r.initialMassG!.toStringAsFixed(2) : '';
-      final mFinStr = r.finalMassG != null ? r.finalMassG!.toStringAsFixed(2) : '';
-      final wStr = r.moisturePercent != null ? r.moisturePercent!.toStringAsFixed(2) : '';
-      final rhoStr = r.densityGcm3 != null ? r.densityGcm3!.toStringAsFixed(3) : '';
-      final rhoDStr = r.dryDensityGcm3 != null ? r.dryDensityGcm3!.toStringAsFixed(3) : '';
-      final vpStr = r.vpMs != null ? r.vpMs!.toStringAsFixed(0) : '';
-      final vsStr = r.vsMs != null ? r.vsMs!.toStringAsFixed(0) : '';
+      final areaVal = r.areaCm2 > 0 ? r.areaCm2.toStringAsFixed(2).replaceAll('.', ',') : '';
+      final volVal = r.volumeCm3 > 0 ? r.volumeCm3.toStringAsFixed(2).replaceAll('.', ',') : '';
+      final mInitStr = _fmtNum(r.initialMassG, 2);
+      final mFinStr = _fmtNum(r.finalMassG, 2);
+      final wStr = _fmtNum(r.moisturePercent, 2);
+      final rhoStr = _fmtNum(r.densityGcm3, 3);
+      final rhoDStr = _fmtNum(r.dryDensityGcm3, 3);
+      final vpStr = _fmtNum(r.vpMs, 0);
+      final vsStr = _fmtNum(r.vsMs, 0);
       final eDyn = r.dynamicEGpa(record.lithotype.rhoSDefault);
-      final eDynStr = eDyn != null ? eDyn.toStringAsFixed(2) : '';
-      final nuDynStr = r.dynamicNu != null ? r.dynamicNu!.toStringAsFixed(3) : '';
-
-      final areaFormula = '"=ROUND(PI()*((C$rowIdx/10)^2)/4; 2)"';
-      final volFormula = '"=ROUND(E$rowIdx*(D$rowIdx/10); 2)"';
-      final strengthFormula = record.strengthTestType == 0
-          ? '"=IF(AND(E$rowIdx>0; P$rowIdx>0); ROUND((10*P$rowIdx)/E$rowIdx; 1); 0)"'
-          : '"=IF(AND(C$rowIdx>0; D$rowIdx>0; P$rowIdx>0); ROUND((20*P$rowIdx)/(PI()*(C$rowIdx/10)*(D$rowIdx/10)); 2); 0)"';
-      final avgFormula = (i == 0)
-          ? '"=IF(COUNTIF(Q$startRow:Q$endRow; "">0"")>0; ROUND(AVERAGEIF(Q$startRow:Q$endRow; "">0""); 1); 0)"'
-          : '';
+      final eDynStr = _fmtNum(eDyn, 2);
+      final nuDynStr = _fmtNum(r.dynamicNu, 3);
+      final pStr = r.loadKn > 0 ? r.loadKn.toStringAsFixed(2).replaceAll('.', ',') : '';
+      final strVal = record.strengthValueFor(r);
+      final strValFormatted = strVal > 0 ? strVal.toStringAsFixed(1).replaceAll('.', ',') : '';
 
       sb.write(
         '${i + 1};'
         '${r.cipher};'
-        '${r.diameterMm.toStringAsFixed(2)};'
-        '${r.heightMm.toStringAsFixed(2)};'
-        '$areaFormula;'
-        '$volFormula;'
+        '${r.diameterMm > 0 ? r.diameterMm.toStringAsFixed(2).replaceAll('.', ',') : ""};'
+        '${r.heightMm > 0 ? r.heightMm.toStringAsFixed(2).replaceAll('.', ',') : ""};'
+        '$areaVal;'
+        '$volVal;'
         '$mInitStr;'
         '$mFinStr;'
         '$wStr;'
@@ -401,14 +430,17 @@ class CylinderBatchStorage {
         '$vsStr;'
         '$eDynStr;'
         '$nuDynStr;'
-        '${r.loadKn.toStringAsFixed(2)};'
-        '$strengthFormula;'
-        '$avgFormula\r\n',
+        '$pStr;'
+        '$strValFormatted;'
+        '${i == 0 ? avgVal : ""}\r\n',
       );
     }
 
-    final formatted = 'sep=;\r\n${sb.toString()}';
-    final bytes = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(formatted)];
+    final rawStr = sb.toString();
+    final List<int> bytes = useCp1251
+        ? _encodeCp1251(rawStr)
+        : <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(rawStr)];
+
     final safeTitle = (record.batchTitle.isNotEmpty ? record.batchTitle : record.id)
         .replaceAll(RegExp(r'[^\w\dА-Яа-я]'), '_');
     final filename = 'Журнал_цилиндров_$safeTitle.csv';
@@ -653,6 +685,7 @@ class _CylinderBatchEditorScreenState extends State<CylinderBatchEditorScreen>
   late TextEditingController _titleCtrl;
   late TextEditingController _boreholeCtrl;
   late TextEditingController _intervalCtrl;
+  bool _headerCollapsed = false;
 
   @override
   void initState() {
@@ -732,20 +765,31 @@ class _CylinderBatchEditorScreenState extends State<CylinderBatchEditorScreen>
       appBar: AppBar(
         title: Text(_record.batchTitle.isNotEmpty ? _record.batchTitle : 'Журнал партии'),
         actions: [
+          IconButton(
+            icon: Icon(
+              _headerCollapsed ? Icons.unfold_more : Icons.unfold_less,
+              color: const Color(0xFF475569),
+            ),
+            tooltip: _headerCollapsed ? 'Развернуть шапку' : 'Свернуть шапку',
+            onPressed: () => setState(() => _headerCollapsed = !_headerCollapsed),
+          ),
           PopupMenuButton<String>(
             icon: const Icon(Icons.file_download_outlined, color: Color(0xFF2563EB)),
             tooltip: 'Экспорт ведомости',
             onSelected: (val) async {
               await _save();
               if (!context.mounted) return;
-              if (val == 'csv') {
-                CylinderBatchStorage.exportCsv(context: context, record: _record);
+              if (val == 'csv_1251') {
+                CylinderBatchStorage.exportCsv(context: context, record: _record, useCp1251: true);
+              } else if (val == 'csv_utf8') {
+                CylinderBatchStorage.exportCsv(context: context, record: _record, useCp1251: false);
               } else if (val == 'json') {
                 CylinderBatchStorage.exportLimsJson(context: context, record: _record);
               }
             },
             itemBuilder: (_) => const [
-              PopupMenuItem(value: 'csv', child: Text('Выгрузить в Excel (.csv)')),
+              PopupMenuItem(value: 'csv_1251', child: Text('Excel (.csv, Windows-1251)')),
+              PopupMenuItem(value: 'csv_utf8', child: Text('Таблица (.csv, UTF-8)')),
               PopupMenuItem(value: 'json', child: Text('Пакет для ПК / LIMS (.json)')),
             ],
           ),
@@ -772,84 +816,86 @@ class _CylinderBatchEditorScreenState extends State<CylinderBatchEditorScreen>
       ),
       body: Column(
         children: [
-          Container(
-            color: Colors.white,
-            padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 2,
-                      child: TextField(
-                        controller: _titleCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Партия / Проба',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                          contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          if (!_headerCollapsed) ...[
+            Container(
+              color: Colors.white,
+              padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 2,
+                        child: TextField(
+                          controller: _titleCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Партия / Проба',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      flex: 2,
-                      child: DropdownButtonFormField<String>(
-                        value: _record.lithotypeId,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Порода',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                          contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        flex: 2,
+                        child: DropdownButtonFormField<String>(
+                          value: _record.lithotypeId,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Порода',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                          ),
+                          items: LithotypeDatabase.profiles
+                              .map((p) => DropdownMenuItem(
+                                    value: p.id,
+                                    child: Text(p.name.split('/').first.trim(), overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                                  ))
+                              .toList(),
+                          onChanged: (val) {
+                            if (val != null) setState(() => _record.lithotypeId = val);
+                          },
                         ),
-                        items: LithotypeDatabase.profiles
-                            .map((p) => DropdownMenuItem(
-                                  value: p.id,
-                                  child: Text(p.name.split('/').first.trim(), overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
-                                ))
-                            .toList(),
-                        onChanged: (val) {
-                          if (val != null) setState(() => _record.lithotypeId = val);
-                        },
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 5),
-                Row(
-                  children: [
-                    Expanded(
-                      child: ChoiceChip(
-                        visualDensity: VisualDensity.compact,
-                        selected: isComp,
-                        selectedColor: const Color(0xFF2563EB),
-                        label: Text(
-                          'Сжатие Rc',
-                          style: TextStyle(fontSize: 11, color: isComp ? Colors.white : const Color(0xFF334155)),
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ChoiceChip(
+                          visualDensity: VisualDensity.compact,
+                          selected: isComp,
+                          selectedColor: const Color(0xFF2563EB),
+                          label: Text(
+                            'Сжатие Rc',
+                            style: TextStyle(fontSize: 11, color: isComp ? Colors.white : const Color(0xFF334155)),
+                          ),
+                          onSelected: (_) => setState(() => _record.strengthTestType = 0),
                         ),
-                        onSelected: (_) => setState(() => _record.strengthTestType = 0),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: ChoiceChip(
-                        visualDensity: VisualDensity.compact,
-                        selected: !isComp,
-                        selectedColor: const Color(0xFF059669),
-                        label: Text(
-                          'Растяжение σp',
-                          style: TextStyle(fontSize: 11, color: !isComp ? Colors.white : const Color(0xFF334155)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: ChoiceChip(
+                          visualDensity: VisualDensity.compact,
+                          selected: !isComp,
+                          selectedColor: const Color(0xFF059669),
+                          label: Text(
+                            'Растяжение σp',
+                            style: TextStyle(fontSize: 11, color: !isComp ? Colors.white : const Color(0xFF334155)),
+                          ),
+                          onSelected: (_) => setState(() => _record.strengthTestType = 1),
                         ),
-                        onSelected: (_) => setState(() => _record.strengthTestType = 1),
                       ),
-                    ),
-                  ],
-                ),
-              ],
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
-          const Divider(height: 1, color: Color(0xFFE2E8F0)),
+            const Divider(height: 1, color: Color(0xFFE2E8F0)),
+          ],
           Expanded(
             child: TabBarView(
               controller: _tabCtrl,
@@ -998,7 +1044,6 @@ class _CylinderBatchEditorScreenState extends State<CylinderBatchEditorScreen>
   }
 
   Widget _buildMoistureDensityTab() {
-    final rhoS = _record.lithotype.rhoSDefault;
     final bool allWhole = _record.rows.isNotEmpty && _record.rows.every((r) => r.weighWholeSample);
 
     return ListView(
@@ -1032,13 +1077,13 @@ class _CylinderBatchEditorScreenState extends State<CylinderBatchEditorScreen>
             ],
           ),
         ),
-        for (int i = 0; i < _record.rows.length; i++) _buildMoistureDensityCard(i, rhoS),
+        for (int i = 0; i < _record.rows.length; i++) _buildMoistureDensityCard(i),
         _buildRowControls(),
       ],
     );
   }
 
-  Widget _buildMoistureDensityCard(int index, double rhoS) {
+  Widget _buildMoistureDensityCard(int index) {
     final r = _record.rows[index];
     final w = r.moisturePercent;
     final rho = r.densityGcm3;
@@ -1293,7 +1338,7 @@ class _CylinderBatchEditorScreenState extends State<CylinderBatchEditorScreen>
             onPressed: () async {
               await _save();
               if (context.mounted) {
-                CylinderBatchStorage.exportCsv(context: context, record: _record);
+                CylinderBatchStorage.exportCsv(context: context, record: _record, useCp1251: true);
               }
             },
             icon: const Icon(Icons.table_view, size: 18),
