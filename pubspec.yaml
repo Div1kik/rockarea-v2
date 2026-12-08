@@ -1,7 +1,7 @@
 name: rockarea
 description: "Planimetry and core geomechanics app (GOST 24941-81)"
 publish_to: 'none'
-version: 1.0.9+41
+version: 1.0.10+42
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -9,6 +9,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  file_picker: ^8.1.4
   image: ^4.2.0
   image_picker: ^1.1.2
   path_provider: ^2.1.3
