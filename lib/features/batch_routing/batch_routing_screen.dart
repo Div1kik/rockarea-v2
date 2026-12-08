@@ -11,8 +11,9 @@ import '../deformation/lithotype_db.dart';
 import '../segmentation/vector_polygon_editor.dart';
 
 enum TestRouteType {
-  moistureDensity,
+  moisture,
   dimensions,
+  waterDensity,
   press,
   ultrasonic,
   protodyakonov,
@@ -20,8 +21,9 @@ enum TestRouteType {
 
 enum PressTestKind {
   compression, // Сжатие Rc
-  brazilian,   // Бразильский метод (растяжение раскалыванием)
-  spheres,     // Сферики (нагрузка P и площадь приложения нагрузки)
+  tension,     // Растяжение σр
+  brazilian,   // Бразильский метод
+  spheres,     // Сфер. инд.
 }
 
 String formatDateTimeNow() {
@@ -39,7 +41,7 @@ class DeviceOperatorService {
     return (prefs.getString(_deviceOperatorKey) ?? '').trim();
   }
 
-  static Future<void> setOperatorName(String name) async {
+  static Future<String> setOperatorName(String name) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_deviceOperatorKey, name.trim());
   }
@@ -105,25 +107,24 @@ class RoutedSample {
   String sampleNo;
   String recordedAt;
 
-  // Влажность (целиком без бюксов: масса до и масса после)
+  // 1. Взвешивание и влажность (целиком без бюксов: масса до и масса после)
   double? massBeforeG;
   double? massAfterG;
 
-  // Геометрия: d и h (мм) и/или площадь S (см2 — с фото или вписанная вручную)
+  // 2. Обмер (только диаметр d и высота h в мм)
   double? diameterMm;
   double? heightMm;
-  double? areaManualCm2;
 
-  // Плотность взвешиванием в воде (масса образца и масса в сосуде с водой)
+  // 3. Плотность методом вытесненной воды (отдельная вкладка)
   double? sampleMassG;
   bool sampleMassManual;
   double? inWaterMassG;
   double waterDensityGcm3;
 
-  // Испытания
+  // 4. Испытания (в том числе площадь раскола после разрушения, см2)
+  double? splitAreaCm2;
   double? loadKn;
   PressTestKind pressKind;
-  double? sphereLoadAreaCm2; // Площадь приложения нагрузки при испытании сфериками, см2
   double? tpUs;
   double? tsUs;
   double? dustHeightMm;
@@ -136,14 +137,13 @@ class RoutedSample {
     this.massAfterG,
     this.diameterMm,
     this.heightMm,
-    this.areaManualCm2,
     this.sampleMassG,
     this.sampleMassManual = false,
     this.inWaterMassG,
     this.waterDensityGcm3 = 1.0,
+    this.splitAreaCm2,
     this.loadKn,
     this.pressKind = PressTestKind.compression,
-    this.sphereLoadAreaCm2,
     this.tpUs,
     this.tsUs,
     this.dustHeightMm,
@@ -161,31 +161,35 @@ class RoutedSample {
     return ((massBeforeG! - massAfterG!) / massAfterG!) * 100.0;
   }
 
-  /// Эффективная площадь сечения / скола, см2 (ручная/с фото или по диаметру d)
-  double? get effectiveAreaCm2 {
-    if (areaManualCm2 != null && areaManualCm2! > 0) return areaManualCm2;
+  /// Площадь торца цилиндра по d, см2
+  double? get cylinderAreaCm2 {
     if (diameterMm == null || diameterMm! <= 0) return null;
     final dCm = diameterMm! / 10.0;
     return (math.pi * dCm * dCm) / 4.0;
   }
 
-  /// Объем цилиндра по размерам d и h, см3
-  double? get geomVolumeCm3 {
-    if (diameterMm == null || diameterMm! <= 0 || heightMm == null || heightMm! <= 0) return null;
-    final dCm = diameterMm! / 10.0;
-    final hCm = heightMm! / 10.0;
-    return ((math.pi * dCm * dCm) / 4.0) * hCm;
+  /// Эффективная площадь для расчёта на прессе: если задана площадь раскола — берём её, иначе по d
+  double? get effectivePressAreaCm2 {
+    if (splitAreaCm2 != null && splitAreaCm2! > 0) return splitAreaCm2;
+    return cylinderAreaCm2;
   }
 
-  /// Плотность по размерам, г/см3
+  /// Объем цилиндра по размерам d и h, см3
+  double? get geomVolumeCm3 {
+    final a = cylinderAreaCm2;
+    if (a == null || heightMm == null || heightMm! <= 0) return null;
+    return a * (heightMm! / 10.0);
+  }
+
+  /// Обычная (геометрическая) плотность: масса / объем цилиндра, г/см3 (считается автоматически)
   double? get geomDensityGcm3 {
     final vol = geomVolumeCm3;
-    final m = sampleMassG ?? massAfterG ?? massBeforeG;
+    final m = massAfterG ?? sampleMassG ?? massBeforeG;
     if (vol == null || vol <= 0 || m == null || m <= 0) return null;
     return m / vol;
   }
 
-  /// Плотность взвешиванием в воде: m_образца / ((m_образца - m_в_воде) / rho_воды), г/см3
+  /// Плотность методом вытесненной воды: m_образца / ((m_образца - m_в_воде) / rho_воды), г/см3
   double? get waterDensityCalcGcm3 {
     if (sampleMassG == null || inWaterMassG == null) return null;
     final displaced = sampleMassG! - inWaterMassG!;
@@ -194,27 +198,27 @@ class RoutedSample {
     return sampleMassG! / volCm3;
   }
 
-  /// Показатель/прочность при испытании на прессе, МПа
+  /// Показатель / прочность при испытании на прессе, МПа
   double? get pressStrengthMpa {
     if (loadKn == null || loadKn! <= 0) return null;
     switch (pressKind) {
       case PressTestKind.compression:
-        final a = effectiveAreaCm2;
+        final a = effectivePressAreaCm2;
         if (a == null || a <= 0) return null;
         return (10.0 * loadKn!) / a;
+      case PressTestKind.tension:
       case PressTestKind.brazilian:
+        if (splitAreaCm2 != null && splitAreaCm2! > 0) {
+          return (10.0 * loadKn!) / splitAreaCm2!;
+        }
         if (diameterMm != null && diameterMm! > 0 && heightMm != null && heightMm! > 0) {
           return (2000.0 * loadKn!) / (math.pi * diameterMm! * heightMm!);
         }
-        final a = effectiveAreaCm2;
-        if (a != null && a > 0) return (10.0 * loadKn!) / a;
         return null;
       case PressTestKind.spheres:
-        final sLoad = (sphereLoadAreaCm2 != null && sphereLoadAreaCm2! > 0)
-            ? sphereLoadAreaCm2
-            : effectiveAreaCm2;
-        if (sLoad == null || sLoad <= 0) return null;
-        return (10.0 * loadKn!) / sLoad;
+        final sArea = effectivePressAreaCm2;
+        if (sArea == null || sArea <= 0) return null;
+        return (10.0 * loadKn!) / sArea;
     }
   }
 
@@ -234,10 +238,12 @@ class RoutedSample {
     switch (pressKind) {
       case PressTestKind.compression:
         return 'Сжат. Rc';
+      case PressTestKind.tension:
+        return 'Раст. σр';
       case PressTestKind.brazilian:
-        return 'Бразил. σр';
+        return 'Бразил.';
       case PressTestKind.spheres:
-        return 'Сферики';
+        return 'Сфер. инд.';
     }
   }
 
@@ -248,14 +254,13 @@ class RoutedSample {
         'massAfterG': massAfterG,
         'diameterMm': diameterMm,
         'heightMm': heightMm,
-        'areaManualCm2': areaManualCm2,
         'sampleMassG': sampleMassG,
         'sampleMassManual': sampleMassManual,
         'inWaterMassG': inWaterMassG,
         'waterDensityGcm3': waterDensityGcm3,
+        'splitAreaCm2': splitAreaCm2,
         'loadKn': loadKn,
         'pressKind': pressKind.name,
-        'sphereLoadAreaCm2': sphereLoadAreaCm2,
         'tpUs': tpUs,
         'tsUs': tsUs,
         'dustHeightMm': dustHeightMm,
@@ -266,9 +271,7 @@ class RoutedSample {
     final kindStr = json['pressKind'] as String?;
     final parsedKind = PressTestKind.values.firstWhere(
       (k) => k.name == kindStr,
-      orElse: () => ((json['pressMode'] as num?)?.toInt() == 1)
-          ? PressTestKind.brazilian
-          : PressTestKind.compression,
+      orElse: () => PressTestKind.compression,
     );
     return RoutedSample(
       sampleNo: json['sampleNo'] as String? ?? '1',
@@ -277,15 +280,13 @@ class RoutedSample {
       massAfterG: (json['massAfterG'] as num?)?.toDouble(),
       diameterMm: (json['diameterMm'] as num?)?.toDouble(),
       heightMm: (json['heightMm'] as num?)?.toDouble(),
-      areaManualCm2: (json['areaManualCm2'] as num?)?.toDouble() ??
-          (json['photoAreaCm2'] as num?)?.toDouble(),
       sampleMassG: (json['sampleMassG'] as num?)?.toDouble(),
       sampleMassManual: json['sampleMassManual'] as bool? ?? false,
       inWaterMassG: (json['inWaterMassG'] as num?)?.toDouble(),
       waterDensityGcm3: (json['waterDensityGcm3'] as num?)?.toDouble() ?? 1.0,
+      splitAreaCm2: (json['splitAreaCm2'] as num?)?.toDouble(),
       loadKn: (json['loadKn'] as num?)?.toDouble(),
       pressKind: parsedKind,
-      sphereLoadAreaCm2: (json['sphereLoadAreaCm2'] as num?)?.toDouble(),
       tpUs: (json['tpUs'] as num?)?.toDouble(),
       tsUs: (json['tsUs'] as num?)?.toDouble(),
       dustHeightMm: (json['dustHeightMm'] as num?)?.toDouble(),
@@ -311,7 +312,7 @@ class ProbeGroup {
     List<RoutedSample>? samples,
   })  : routes = routes ??
             {
-              TestRouteType.moistureDensity,
+              TestRouteType.moisture,
               TestRouteType.dimensions,
               TestRouteType.press,
             },
@@ -352,6 +353,10 @@ class ProbeGroup {
   factory ProbeGroup.fromJson(Map<String, dynamic> json) {
     final rawRoutes = (json['routes'] as List<dynamic>?)?.map((e) => e.toString()).toSet() ?? {};
     final parsedRoutes = TestRouteType.values.where((t) => rawRoutes.contains(t.name)).toSet();
+    if (rawRoutes.contains('dimensionsDensity')) {
+      parsedRoutes.add(TestRouteType.dimensions);
+      parsedRoutes.add(TestRouteType.waterDensity);
+    }
     final count = (json['plannedCount'] as num?)?.toInt() ?? 6;
     final kindStr = json['defaultPressKind'] as String?;
     final parsedKind = PressTestKind.values.firstWhere(
@@ -365,7 +370,7 @@ class ProbeGroup {
       defaultPressKind: parsedKind,
       routes: parsedRoutes.isNotEmpty
           ? parsedRoutes
-          : {TestRouteType.moistureDensity, TestRouteType.dimensions, TestRouteType.press},
+          : {TestRouteType.moisture, TestRouteType.dimensions, TestRouteType.press},
       samples: (json['samples'] as List<dynamic>?)
               ?.map((e) => RoutedSample.fromJson(e as Map<String, dynamic>))
               .toList() ??
@@ -416,6 +421,7 @@ class BatchRoutingProject {
 
 class BatchRoutingStorage {
   static const String _key = 'rockarea_batch_routing_v1';
+  static const String _journalMirrorKey = 'rockarea_all_saved_tables_mirror_v1';
 
   static Future<List<BatchRoutingProject>> getProjects() async {
     final prefs = await SharedPreferences.getInstance();
@@ -429,6 +435,7 @@ class BatchRoutingStorage {
     }
   }
 
+  /// Сохраняет партию в хранилище модуля и дублирует запись в общий журнал таблиц
   static Future<void> saveProject(BatchRoutingProject project) async {
     final prefs = await SharedPreferences.getInstance();
     final list = await getProjects();
@@ -438,7 +445,38 @@ class BatchRoutingStorage {
     } else {
       list.insert(0, project);
     }
-    await prefs.setString(_key, jsonEncode(list.map((e) => e.toJson()).toList()));
+    final encoded = jsonEncode(list.map((e) => e.toJson()).toList());
+    await prefs.setString(_key, encoded);
+
+    final mirrorRaw = prefs.getString(_journalMirrorKey);
+    List<dynamic> mirrorList = [];
+    if (mirrorRaw != null && mirrorRaw.isNotEmpty) {
+      try {
+        mirrorList = jsonDecode(mirrorRaw) as List<dynamic>;
+      } catch (_) {
+        mirrorList = [];
+      }
+    }
+    final entry = {
+      'id': project.id,
+      'source': 'batch_routing',
+      'title': project.title.isNotEmpty ? project.title : project.id,
+      'date': project.date,
+      'savedAt': formatDateTimeNow(),
+      'data': project.toJson(),
+    };
+    final mIdx = mirrorList.indexWhere((e) => e is Map && e['id'] == project.id);
+    if (mIdx != -1) {
+      mirrorList[mIdx] = entry;
+    } else {
+      mirrorList.insert(0, entry);
+    }
+    await prefs.setString(_journalMirrorKey, jsonEncode(mirrorList));
+
+    try {
+      final dynamic svc = ArchiveService();
+      await svc.saveRecord(entry);
+    } catch (_) {}
   }
 
   static Future<void> deleteProject(String id) async {
@@ -455,6 +493,8 @@ class BatchRoutingStorage {
     required BuildContext context,
     required BatchRoutingProject project,
   }) async {
+    await saveProject(project);
+    if (!context.mounted) return;
     final operatorName = await DeviceOperatorService.ensureOperatorName(context);
 
     final sb = StringBuffer();
@@ -468,18 +508,17 @@ class BatchRoutingStorage {
     sb.write(
       'Проба;'
       'Образец;'
-      'm нач (до), г;'
-      'm кон (после), г;'
+      'm до, г;'
+      'm после, г;'
       'Влажность W, %;'
       'Диаметр d, мм;'
       'Высота h, мм;'
-      'Площадь S, см2;'
       'Плотн. геом., г/см3;'
       'm обр., г;'
       'm в воде, г;'
       'Плотн. в воде, г/см3;'
+      'Площадь раскола, см2;'
       'Метод пресса;'
-      'S нагр. сферик., см2;'
       'Нагрузка P, кН;'
       'Прочность / Показатель, МПа;'
       'Vp, м/с;'
@@ -499,13 +538,12 @@ class BatchRoutingStorage {
           '${_fmtNum(s.moisturePercent, 2)};'
           '${_fmtNum(s.diameterMm, 2)};'
           '${_fmtNum(s.heightMm, 2)};'
-          '${_fmtNum(s.effectiveAreaCm2, 2)};'
           '${_fmtNum(s.geomDensityGcm3, 3)};'
           '${_fmtNum(s.sampleMassG, 2)};'
           '${_fmtNum(s.inWaterMassG, 2)};'
           '${_fmtNum(s.waterDensityCalcGcm3, 3)};'
+          '${_fmtNum(s.splitAreaCm2, 2)};'
           '${s.pressKindShortLabel};'
-          '${_fmtNum(s.sphereLoadAreaCm2, 2)};'
           '${_fmtNum(s.loadKn, 2)};'
           '${_fmtNum(s.pressStrengthMpa, 1)};'
           '${_fmtNum(s.vpMs, 0)};'
@@ -551,6 +589,8 @@ class BatchRoutingStorage {
     required BuildContext context,
     required BatchRoutingProject project,
   }) async {
+    await saveProject(project);
+    if (!context.mounted) return;
     final operatorName = await DeviceOperatorService.getOperatorName();
     final payload = {
       'deviceOperator': operatorName,
@@ -659,7 +699,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                         ),
                         const SizedBox(height: 6),
                         const Text(
-                          'Задайте пробы и число образцов, выберите испытания (сжатие, бразильский метод, сферики, фото А4, W/ρ) и выгрузите сводную таблицу.',
+                          'Задайте пробы и число образцов, выберите маршруты (взвешивание, обмер, плотность в воде, пресс) и выгрузите сводную таблицу.',
                           textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                         ),
@@ -755,7 +795,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 4, vsync: this);
+    _tabCtrl = TabController(length: 6, vsync: this);
     final dateStr = formatDateTimeNow();
 
     _project = widget.existingProject ??
@@ -795,7 +835,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Площадь по фото для "${probe.code.isNotEmpty ? probe.code : "Проба"}"',
+              'Площадь раскола по фото для "${probe.code.isNotEmpty ? probe.code : "Проба"}"',
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
             ),
             const SizedBox(height: 10),
@@ -831,7 +871,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
           probe.syncSampleCount(res.length);
         }
         for (int i = 0; i < res.length && i < probe.samples.length; i++) {
-          probe.samples[i].areaManualCm2 = res[i].areaCm2;
+          probe.samples[i].splitAreaCm2 = res[i].areaCm2;
           probe.samples[i].touchTimestamp();
         }
       });
@@ -843,7 +883,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     await BatchRoutingStorage.saveProject(_project);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(backgroundColor: Color(0xFF059669), content: Text('Партия сохранена!')),
+        const SnackBar(backgroundColor: Color(0xFF059669), content: Text('Партия сохранена в базе и журнале!')),
       );
     }
   }
@@ -896,9 +936,11 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
           labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
           tabs: const [
             Tab(text: '1. Пробы и маршрут'),
-            Tab(text: '2. W, d/h и ρ'),
-            Tab(text: '3. Испытания'),
-            Tab(text: '4. Сводная'),
+            Tab(text: '2. Взвешивание (W)'),
+            Tab(text: '3. Обмер (d, h)'),
+            Tab(text: '4. Плотность (вода)'),
+            Tab(text: '5. Испытания'),
+            Tab(text: '6. Сводная'),
           ],
         ),
       ),
@@ -955,7 +997,9 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
               controller: _tabCtrl,
               children: [
                 _buildProbesAndRoutingTab(),
-                _buildPhysPropsTab(),
+                _buildMoistureTab(),
+                _buildDimensionsTab(),
+                _buildWaterDensityTab(),
                 _buildTestsTab(),
                 _buildSummaryTab(),
               ],
@@ -1049,8 +1093,9 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
               spacing: 6,
               runSpacing: 4,
               children: [
-                _routeChip(probe, TestRouteType.moistureDensity, 'W / ρ / Вода'),
-                _routeChip(probe, TestRouteType.dimensions, 'Размеры d, h, S'),
+                _routeChip(probe, TestRouteType.moisture, 'Взвешивание (W)'),
+                _routeChip(probe, TestRouteType.dimensions, 'Обмер (d, h)'),
+                _routeChip(probe, TestRouteType.waterDensity, 'Плотность (вода)'),
                 _routeChip(probe, TestRouteType.press, 'Пресс'),
                 _routeChip(probe, TestRouteType.ultrasonic, 'Ультразвук'),
                 _routeChip(probe, TestRouteType.protodyakonov, 'Протодьяконов'),
@@ -1065,8 +1110,9 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                 children: [
                   const Text('Метод пресса:', style: TextStyle(fontSize: 11, color: Color(0xFF475569))),
                   _pressKindChip(probe, PressTestKind.compression, 'Сжатие Rc', const Color(0xFF2563EB)),
-                  _pressKindChip(probe, PressTestKind.brazilian, 'Бразильский σр', const Color(0xFF059669)),
-                  _pressKindChip(probe, PressTestKind.spheres, 'Сферики', const Color(0xFFF97316)),
+                  _pressKindChip(probe, PressTestKind.tension, 'Растяжение σр', const Color(0xFF059669)),
+                  _pressKindChip(probe, PressTestKind.brazilian, 'Бразильский', const Color(0xFF0D9488)),
+                  _pressKindChip(probe, PressTestKind.spheres, 'Сфер. инд.', const Color(0xFFF97316)),
                 ],
               ),
             ],
@@ -1117,18 +1163,16 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
-  /// ВКЛАДКА 2: Влажность (m до / m после), размеры d/h, ручная/фото площадь S и плотность (геом. и в воде)
-  Widget _buildPhysPropsTab() {
-    final relevantProbes = _project.probes
-        .where((p) => p.routes.contains(TestRouteType.moistureDensity) || p.routes.contains(TestRouteType.dimensions))
-        .toList();
+  /// ВКЛАДКА 2: Взвешивание (m до / m после, m обр. = m кон авто)
+  Widget _buildMoistureTab() {
+    final relevantProbes = _project.probes.where((p) => p.routes.contains(TestRouteType.moisture)).toList();
 
     if (relevantProbes.isEmpty) {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
           child: Text(
-            'На 1-й вкладке ни одна проба не отмечена на влажность/плотность или размеры.',
+            'На 1-й вкладке ни одна проба не отмечена на «Взвешивание (W)».',
             textAlign: TextAlign.center,
             style: TextStyle(color: Color(0xFF64748B), fontSize: 12),
           ),
@@ -1147,16 +1191,189 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
             ),
           ),
-          for (int i = 0; i < probe.samples.length; i++) _buildPhysSampleCard(probe, i),
+          for (int i = 0; i < probe.samples.length; i++) _buildMoistureSampleCard(probe, i),
         ],
       ],
     );
   }
 
-  Widget _buildPhysSampleCard(ProbeGroup probe, int idx) {
+  Widget _buildMoistureSampleCard(ProbeGroup probe, int idx) {
     final s = probe.samples[idx];
     final w = s.moisturePercent;
+
+    return Card(
+      color: Colors.white,
+      margin: const EdgeInsets.only(bottom: 6),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 52,
+              child: Text(
+                'Обр. ${s.sampleNo}',
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Color(0xFF2563EB)),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _smallDoubleField('m до, г', s.massBeforeG, (v) {
+                setState(() {
+                  s.massBeforeG = v;
+                  s.touchTimestamp();
+                });
+              }),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _smallDoubleField('m после, г', s.massAfterG, (v) {
+                setState(() {
+                  s.massAfterG = v;
+                  if (!s.sampleMassManual) {
+                    s.sampleMassG = v;
+                  }
+                  s.touchTimestamp();
+                });
+              }),
+            ),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 64,
+              child: Text(
+                w != null ? 'W=${w.toStringAsFixed(1)}%' : '—',
+                textAlign: TextAlign.right,
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF059669)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// ВКЛАДКА 3: Обмер (только d и h; обычная плотность rho_геом считается автоматически)
+  Widget _buildDimensionsTab() {
+    final relevantProbes = _project.probes.where((p) => p.routes.contains(TestRouteType.dimensions)).toList();
+
+    if (relevantProbes.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'На 1-й вкладке ни одна проба не отмечена на «Обмер (d, h)».',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Color(0xFF64748B), fontSize: 12),
+          ),
+        ),
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 28),
+      children: [
+        for (final probe in relevantProbes) ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Text(
+              '${probe.code.isNotEmpty ? probe.code : "Проба"} (${probe.samples.length} обр.)',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
+            ),
+          ),
+          for (int i = 0; i < probe.samples.length; i++) _buildDimensionsCard(probe, i),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildDimensionsCard(ProbeGroup probe, int idx) {
+    final s = probe.samples[idx];
     final rhoGeom = s.geomDensityGcm3;
+
+    return Card(
+      color: Colors.white,
+      margin: const EdgeInsets.only(bottom: 6),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 52,
+              child: Text(
+                'Обр. ${s.sampleNo}',
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Color(0xFF2563EB)),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _smallDoubleField('d, мм', s.diameterMm, (v) {
+                setState(() {
+                  s.diameterMm = v;
+                  s.touchTimestamp();
+                });
+              }),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _smallDoubleField('h, мм', s.heightMm, (v) {
+                setState(() {
+                  s.heightMm = v;
+                  s.touchTimestamp();
+                });
+              }),
+            ),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 68,
+              child: Text(
+                rhoGeom != null ? 'ρ=${rhoGeom.toStringAsFixed(2)}' : '—',
+                textAlign: TextAlign.right,
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// ВКЛАДКА 4: Плотность методом вытесненной воды (отдельный экран)
+  Widget _buildWaterDensityTab() {
+    final relevantProbes = _project.probes.where((p) => p.routes.contains(TestRouteType.waterDensity)).toList();
+
+    if (relevantProbes.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'На 1-й вкладке ни одна проба не отмечена на «Плотность (вода)».',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Color(0xFF64748B), fontSize: 12),
+          ),
+        ),
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 28),
+      children: [
+        for (final probe in relevantProbes) ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Text(
+              '${probe.code.isNotEmpty ? probe.code : "Проба"} (${probe.samples.length} обр.)',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
+            ),
+          ),
+          for (int i = 0; i < probe.samples.length; i++) _buildWaterDensityCard(probe, i),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildWaterDensityCard(ProbeGroup probe, int idx) {
+    final s = probe.samples[idx];
     final rhoWater = s.waterDensityCalcGcm3;
 
     return Card(
@@ -1174,58 +1391,14 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Color(0xFF2563EB)),
                 ),
                 const Spacer(),
-                if (w != null)
-                  Text('W=${w.toStringAsFixed(1)}%  ', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF059669))),
-                if (rhoGeom != null)
-                  Text('ρг=${rhoGeom.toStringAsFixed(2)}  ', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
                 if (rhoWater != null)
-                  Text('ρв=${rhoWater.toStringAsFixed(2)}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF2563EB))),
+                  Text(
+                    'ρ в воде = ${rhoWater.toStringAsFixed(3)} г/см³',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF2563EB)),
+                  ),
               ],
             ),
             const SizedBox(height: 6),
-            Row(
-              children: [
-                Expanded(
-                  child: _smallDoubleField('m до, г', s.massBeforeG, (v) {
-                    setState(() {
-                      s.massBeforeG = v;
-                      s.touchTimestamp();
-                    });
-                  }),
-                ),
-                const SizedBox(width: 5),
-                Expanded(
-                  child: _smallDoubleField('m после, г', s.massAfterG, (v) {
-                    setState(() {
-                      s.massAfterG = v;
-                      if (!s.sampleMassManual) {
-                        s.sampleMassG = v;
-                      }
-                      s.touchTimestamp();
-                    });
-                  }),
-                ),
-                const SizedBox(width: 5),
-                Expanded(
-                  child: _smallDoubleField('d, мм', s.diameterMm, (v) {
-                    setState(() {
-                      s.diameterMm = v;
-                      s.touchTimestamp();
-                    });
-                  }),
-                ),
-                const SizedBox(width: 5),
-                Expanded(
-                  child: _smallDoubleField('h, мм', s.heightMm, (v) {
-                    setState(() {
-                      s.heightMm = v;
-                      s.touchTimestamp();
-                    });
-                  }),
-                ),
-              ],
-            ),
-            const SizedBox(height: 5),
             Row(
               children: [
                 Expanded(
@@ -1234,7 +1407,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                     initialValue: s.sampleMassG != null ? s.sampleMassG.toString() : '',
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     decoration: const InputDecoration(
-                      labelText: 'm обр. (=m кон)',
+                      labelText: 'm обр., г',
                       border: OutlineInputBorder(),
                       isDense: true,
                       contentPadding: EdgeInsets.symmetric(horizontal: 7, vertical: 6),
@@ -1248,7 +1421,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                     },
                   ),
                 ),
-                const SizedBox(width: 5),
+                const SizedBox(width: 6),
                 Expanded(
                   child: _smallDoubleField('m в воде, г', s.inWaterMassG, (v) {
                     setState(() {
@@ -1257,25 +1430,14 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                     });
                   }),
                 ),
-                const SizedBox(width: 5),
+                const SizedBox(width: 6),
                 Expanded(
-                  child: TextFormField(
-                    key: ValueKey('s_manual_${probe.id}_${s.sampleNo}_${s.areaManualCm2}'),
-                    initialValue: s.areaManualCm2 != null ? s.areaManualCm2.toString() : '',
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(
-                      labelText: 'S рук., см²',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(horizontal: 7, vertical: 6),
-                    ),
-                    onChanged: (v) {
-                      setState(() {
-                        s.areaManualCm2 = double.tryParse(v.trim().replaceAll(',', '.'));
-                        s.touchTimestamp();
-                      });
-                    },
-                  ),
+                  child: _smallDoubleField('ρ воды', s.waterDensityGcm3, (v) {
+                    setState(() {
+                      s.waterDensityGcm3 = v ?? 1.0;
+                      s.touchTimestamp();
+                    });
+                  }),
                 ),
               ],
             ),
@@ -1285,7 +1447,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
-  /// ВКЛАДКА 3: Испытания (Пресс: сжатие, бразильский метод, сферики + фото А4; Ультразвук; Протодьяконов)
+  /// ВКЛАДКА 5: Испытания (Пресс + Площадь раскола вручную или с фото А4; УЗ; Протодьяконов)
   Widget _buildTestsTab() {
     final pressProbes = _project.probesWithRoute(TestRouteType.press);
     final usProbes = _project.probesWithRoute(TestRouteType.ultrasonic);
@@ -1295,7 +1457,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 28),
       children: [
         if (pressProbes.isNotEmpty) ...[
-          const Text('ПРЕСС (СЖАТИЕ / БРАЗИЛЬСКИЙ / СФЕРИКИ)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF2563EB))),
+          const Text('ПРЕСС (СЖАТИЕ / РАСТЯЖЕНИЕ / БРАЗИЛЬСКИЙ / СФЕР. ИНД.)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF2563EB))),
           const SizedBox(height: 4),
           for (final probe in pressProbes) ...[
             Row(
@@ -1345,7 +1507,6 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
 
   Widget _buildPressRow(ProbeGroup probe, RoutedSample s) {
     final strength = s.pressStrengthMpa;
-    final isSpheres = s.pressKind == PressTestKind.spheres;
 
     return Card(
       color: Colors.white,
@@ -1357,18 +1518,8 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             Row(
               children: [
                 SizedBox(
-                  width: 82,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Обр. ${s.sampleNo}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                      if (s.effectiveAreaCm2 != null && s.effectiveAreaCm2! > 0)
-                        Text(
-                          'S=${s.effectiveAreaCm2!.toStringAsFixed(1)} см²',
-                          style: const TextStyle(fontSize: 10, color: Color(0xFF059669), fontWeight: FontWeight.w600),
-                        ),
-                    ],
-                  ),
+                  width: 56,
+                  child: Text('Обр. ${s.sampleNo}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                 ),
                 const SizedBox(width: 4),
                 Expanded(
@@ -1380,6 +1531,26 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                   }),
                 ),
                 const SizedBox(width: 6),
+                Expanded(
+                  child: TextFormField(
+                    key: ValueKey('press_split_${probe.id}_${s.sampleNo}_${s.splitAreaCm2}'),
+                    initialValue: s.splitAreaCm2 != null ? s.splitAreaCm2.toString() : '',
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Площадь раскола, см²',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+                    ),
+                    onChanged: (v) {
+                      setState(() {
+                        s.splitAreaCm2 = double.tryParse(v.trim().replaceAll(',', '.'));
+                        s.touchTimestamp();
+                      });
+                    },
+                  ),
+                ),
+                const SizedBox(width: 6),
                 InkWell(
                   onTap: () {
                     final nextIdx = (s.pressKind.index + 1) % PressTestKind.values.length;
@@ -1389,37 +1560,22 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                     });
                   },
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
                     decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(6)),
                     child: Text(s.pressKindShortLabel, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 SizedBox(
-                  width: 66,
+                  width: 58,
                   child: Text(
-                    strength != null ? '${strength.toStringAsFixed(1)} МПа' : '—',
+                    strength != null ? '${strength.toStringAsFixed(1)}\nМПа' : '—',
                     textAlign: TextAlign.right,
                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
                   ),
                 ),
               ],
             ),
-            if (isSpheres) ...[
-              const SizedBox(height: 5),
-              Row(
-                children: [
-                  Expanded(
-                    child: _smallDoubleField('Площадь нагр. сферик., см²', s.sphereLoadAreaCm2, (v) {
-                      setState(() {
-                        s.sphereLoadAreaCm2 = v;
-                        s.touchTimestamp();
-                      });
-                    }),
-                  ),
-                ],
-              ),
-            ],
           ],
         ),
       ),
@@ -1534,7 +1690,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
-  /// ВКЛАДКА 4: Сводная таблица на экране
+  /// ВКЛАДКА 6: Сводная таблица (с автоматической геометрической плотностью, плотностью в воде и площадью раскола)
   Widget _buildSummaryTab() {
     final rowsData = <List<String>>[];
     for (final probe in _project.probes) {
@@ -1548,11 +1704,11 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
           s.moisturePercent?.toStringAsFixed(2) ?? '—',
           s.diameterMm?.toStringAsFixed(1) ?? '—',
           s.heightMm?.toStringAsFixed(1) ?? '—',
-          s.effectiveAreaCm2?.toStringAsFixed(1) ?? '—',
           s.geomDensityGcm3?.toStringAsFixed(2) ?? '—',
           s.sampleMassG?.toStringAsFixed(2) ?? '—',
           s.inWaterMassG?.toStringAsFixed(2) ?? '—',
           s.waterDensityCalcGcm3?.toStringAsFixed(2) ?? '—',
+          s.splitAreaCm2?.toStringAsFixed(1) ?? '—',
           s.pressStrengthMpa?.toStringAsFixed(1) ?? '—',
           s.protoHeightPerDropMm?.toStringAsFixed(2) ?? '—',
         ]);
@@ -1583,11 +1739,11 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                       DataColumn(label: Text('W, %', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('d, мм', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('h, мм', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                      DataColumn(label: Text('S, см²', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('ρ геом.', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('m обр.', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('m вода', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('ρ вода', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                      DataColumn(label: Text('S раск.', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('Прочн.', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('l/n', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                     ],
