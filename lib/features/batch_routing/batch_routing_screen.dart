@@ -18,8 +18,87 @@ enum TestRouteType {
   protodyakonov,
 }
 
+String formatDateTimeNow() {
+  final now = DateTime.now();
+  return '${now.day.toString().padLeft(2, '0')}.${now.month.toString().padLeft(2, '0')}.${now.year} '
+      '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+}
+
+/// Привязка имени исполнителя к конкретному устройству (без выбора в интерфейсе)
+class DeviceOperatorService {
+  static const String _deviceOperatorKey = 'rockarea_device_operator_name';
+
+  static Future<String> getOperatorName() async {
+    final prefs = await SharedPreferences.getInstance();
+    return (prefs.getString(_deviceOperatorKey) ?? '').trim();
+  }
+
+  static Future<void> setOperatorName(String name) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_deviceOperatorKey, name.trim());
+  }
+
+  /// Запрашивает имя исполнителя только если оно еще не привязано к устройству
+  static Future<String> ensureOperatorName(BuildContext context) async {
+    final existing = await getOperatorName();
+    if (existing.isNotEmpty) return existing;
+    if (!context.mounted) return '';
+
+    final ctrl = TextEditingController();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: const Text(
+          'Исполнитель на устройстве',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Укажите ФИО или инициалы один раз — дальше это будет подставляться в Excel автоматически.',
+              style: TextStyle(fontSize: 12, color: Color(0xFF475569)),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              decoration: const InputDecoration(
+                hintText: 'Например: Иванов И.И.',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, ''),
+            child: const Text('Пропустить'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Сохранить'),
+          ),
+        ],
+      ),
+    );
+
+    if (result != null && result.isNotEmpty) {
+      await setOperatorName(result);
+      return result;
+    }
+    return '';
+  }
+}
+
 class RoutedSample {
   String sampleNo;
+  String recordedAt; // Дата и время выполнения/фиксации образца
 
   // Влажность (целиком без бюксов: масса до и масса после)
   double? massBeforeG;
@@ -32,7 +111,7 @@ class RoutedSample {
 
   // Плотность взвешиванием в воде (масса образца и масса в сосуде с водой)
   double? sampleMassG;
-  bool sampleMassManual; // true, если пользователь поправил m обр. вручную
+  bool sampleMassManual;
   double? inWaterMassG;
   double waterDensityGcm3;
 
@@ -46,6 +125,7 @@ class RoutedSample {
 
   RoutedSample({
     this.sampleNo = '1',
+    String? recordedAt,
     this.massBeforeG,
     this.massAfterG,
     this.diameterMm,
@@ -61,7 +141,11 @@ class RoutedSample {
     this.tsUs,
     this.dustHeightMm,
     this.dropsN,
-  });
+  }) : recordedAt = recordedAt ?? formatDateTimeNow();
+
+  void touchTimestamp() {
+    recordedAt = formatDateTimeNow();
+  }
 
   /// Влажность W, %: (m_до - m_после) / m_после * 100
   double? get moisturePercent {
@@ -135,6 +219,7 @@ class RoutedSample {
 
   Map<String, dynamic> toJson() => {
         'sampleNo': sampleNo,
+        'recordedAt': recordedAt,
         'massBeforeG': massBeforeG,
         'massAfterG': massAfterG,
         'diameterMm': diameterMm,
@@ -154,6 +239,7 @@ class RoutedSample {
 
   factory RoutedSample.fromJson(Map<String, dynamic> json) => RoutedSample(
         sampleNo: json['sampleNo'] as String? ?? '1',
+        recordedAt: json['recordedAt'] as String?,
         massBeforeG: (json['massBeforeG'] as num?)?.toDouble(),
         massAfterG: (json['massAfterG'] as num?)?.toDouble(),
         diameterMm: (json['diameterMm'] as num?)?.toDouble(),
@@ -176,7 +262,7 @@ class ProbeGroup {
   String id;
   String code;
   int plannedCount;
-  int defaultPressMode; // 0 = сжатие Rc, 1 = растяжение σp
+  int defaultPressMode;
   Set<TestRouteType> routes;
   List<RoutedSample> samples;
 
@@ -325,13 +411,20 @@ class BatchRoutingStorage {
   static String _fmtNum(double? v, int decimals) =>
       v != null ? v.toStringAsFixed(decimals).replaceAll('.', ',') : '';
 
+  /// Выгрузка в Excel (.csv): автоматически подставляет исполнителя устройства и дату/время образца
   static Future<void> exportSummaryCsv({
     required BuildContext context,
     required BatchRoutingProject project,
   }) async {
+    final operatorName = await DeviceOperatorService.ensureOperatorName(context);
+
     final sb = StringBuffer();
     sb.write('СВОДНАЯ ТАБЛИЦА ПРОРАБОТКИ ПАРТИИ\r\n');
-    sb.write('Партия;${project.title.isNotEmpty ? project.title : project.id};Дата;${project.date};Порода;${project.lithotype.name}\r\n');
+    sb.write(
+      'Партия;${project.title.isNotEmpty ? project.title : project.id};'
+      'Порода;${project.lithotype.name};'
+      'Исполнитель;$operatorName\r\n',
+    );
     sb.write('\r\n');
     sb.write(
       'Проба;'
@@ -350,7 +443,9 @@ class BatchRoutingStorage {
       'Нагрузка P, кН;'
       'Прочность, МПа;'
       'Vp, м/с;'
-      'Протод. l/n, мм/уд.\r\n',
+      'Протод. l/n, мм/уд.;'
+      'Исполнитель;'
+      'Дата и время выполнения образца\r\n',
     );
 
     for (final probe in project.probes) {
@@ -374,7 +469,9 @@ class BatchRoutingStorage {
           '${_fmtNum(s.loadKn, 2)};'
           '${_fmtNum(s.pressStrengthMpa, 1)};'
           '${_fmtNum(s.vpMs, 0)};'
-          '${_fmtNum(s.protoHeightPerDropMm, 2)}\r\n',
+          '${_fmtNum(s.protoHeightPerDropMm, 2)};'
+          '$operatorName;'
+          '${s.recordedAt}\r\n',
         );
       }
     }
@@ -414,7 +511,12 @@ class BatchRoutingStorage {
     required BuildContext context,
     required BatchRoutingProject project,
   }) async {
-    final jsonStr = const JsonEncoder.withIndent('  ').convert(project.toJson());
+    final operatorName = await DeviceOperatorService.getOperatorName();
+    final payload = {
+      'deviceOperator': operatorName,
+      'project': project.toJson(),
+    };
+    final jsonStr = const JsonEncoder.withIndent('  ').convert(payload);
     final bytes = utf8.encode(jsonStr);
     final safeTitle = (project.title.isNotEmpty ? project.title : project.id)
         .replaceAll(RegExp(r'[^\w\dА-Яа-я]'), '_');
@@ -614,13 +716,11 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
   void initState() {
     super.initState();
     _tabCtrl = TabController(length: 4, vsync: this);
-    final now = DateTime.now();
-    final dateStr =
-        '${now.day.toString().padLeft(2, '0')}.${now.month.toString().padLeft(2, '0')}.${now.year} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    final dateStr = formatDateTimeNow();
 
     _project = widget.existingProject ??
         BatchRoutingProject(
-          id: 'Партия #${now.millisecondsSinceEpoch.toString().substring(8)}',
+          id: 'Партия #${DateTime.now().millisecondsSinceEpoch.toString().substring(8)}',
           date: dateStr,
         );
     _titleCtrl = TextEditingController(text: _project.title);
@@ -692,6 +792,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
         }
         for (int i = 0; i < res.length && i < probe.samples.length; i++) {
           probe.samples[i].photoAreaCm2 = res[i].areaCm2;
+          probe.samples[i].touchTimestamp();
         }
       });
     }
@@ -825,7 +926,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
-  /// ВКЛАДКА 1: Пробы, число образцов, маршрут испытаний и выбор Сжатие / Растяжение
+  /// ВКЛАДКА 1: Пробы, число образцов и маршрут испытаний (без ручного выбора исполнителя)
   Widget _buildProbesAndRoutingTab() {
     return ListView(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 28),
@@ -977,7 +1078,6 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
-  /// ВКЛАДКА 2: Влажность (m до / m после), размеры d/h и плотность (геом. и в воде, m обр. = m кон авто)
   Widget _buildPhysPropsTab() {
     final relevantProbes = _project.probes
         .where((p) => p.routes.contains(TestRouteType.moistureDensity) || p.routes.contains(TestRouteType.dimensions))
@@ -1046,7 +1146,12 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             Row(
               children: [
                 Expanded(
-                  child: _smallDoubleField('m до, г', s.massBeforeG, (v) => setState(() => s.massBeforeG = v)),
+                  child: _smallDoubleField('m до, г', s.massBeforeG, (v) {
+                    setState(() {
+                      s.massBeforeG = v;
+                      s.touchTimestamp();
+                    });
+                  }),
                 ),
                 const SizedBox(width: 5),
                 Expanded(
@@ -1056,16 +1161,27 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                       if (!s.sampleMassManual) {
                         s.sampleMassG = v;
                       }
+                      s.touchTimestamp();
                     });
                   }),
                 ),
                 const SizedBox(width: 5),
                 Expanded(
-                  child: _smallDoubleField('d, мм', s.diameterMm, (v) => setState(() => s.diameterMm = v)),
+                  child: _smallDoubleField('d, мм', s.diameterMm, (v) {
+                    setState(() {
+                      s.diameterMm = v;
+                      s.touchTimestamp();
+                    });
+                  }),
                 ),
                 const SizedBox(width: 5),
                 Expanded(
-                  child: _smallDoubleField('h, мм', s.heightMm, (v) => setState(() => s.heightMm = v)),
+                  child: _smallDoubleField('h, мм', s.heightMm, (v) {
+                    setState(() {
+                      s.heightMm = v;
+                      s.touchTimestamp();
+                    });
+                  }),
                 ),
               ],
             ),
@@ -1087,17 +1203,28 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                       setState(() {
                         s.sampleMassManual = true;
                         s.sampleMassG = double.tryParse(v.trim().replaceAll(',', '.'));
+                        s.touchTimestamp();
                       });
                     },
                   ),
                 ),
                 const SizedBox(width: 5),
                 Expanded(
-                  child: _smallDoubleField('m в воде, г', s.inWaterMassG, (v) => setState(() => s.inWaterMassG = v)),
+                  child: _smallDoubleField('m в воде, г', s.inWaterMassG, (v) {
+                    setState(() {
+                      s.inWaterMassG = v;
+                      s.touchTimestamp();
+                    });
+                  }),
                 ),
                 const SizedBox(width: 5),
                 Expanded(
-                  child: _smallDoubleField('ρ воды', s.waterDensityGcm3, (v) => setState(() => s.waterDensityGcm3 = v ?? 1.0)),
+                  child: _smallDoubleField('ρ воды', s.waterDensityGcm3, (v) {
+                    setState(() {
+                      s.waterDensityGcm3 = v ?? 1.0;
+                      s.touchTimestamp();
+                    });
+                  }),
                 ),
               ],
             ),
@@ -1107,7 +1234,6 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
-  /// ВКЛАДКА 3: Испытания (Пресс со сжатием/растяжением и фото А4, Ультразвук, Протодьяконов)
   Widget _buildTestsTab() {
     final pressProbes = _project.probesWithRoute(TestRouteType.press);
     final usProbes = _project.probesWithRoute(TestRouteType.ultrasonic);
@@ -1193,11 +1319,19 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             ),
             const SizedBox(width: 4),
             Expanded(
-              child: _smallDoubleField('P, кН', s.loadKn, (v) => setState(() => s.loadKn = v)),
+              child: _smallDoubleField('P, кН', s.loadKn, (v) {
+                setState(() {
+                  s.loadKn = v;
+                  s.touchTimestamp();
+                });
+              }),
             ),
             const SizedBox(width: 6),
             InkWell(
-              onTap: () => setState(() => s.pressMode = s.pressMode == 0 ? 1 : 0),
+              onTap: () => setState(() {
+                s.pressMode = s.pressMode == 0 ? 1 : 0;
+                s.touchTimestamp();
+              }),
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
                 decoration: BoxDecoration(
@@ -1247,9 +1381,23 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
               ),
             ),
             const SizedBox(width: 6),
-            Expanded(child: _smallDoubleField('tp, мкс', s.tpUs, (v) => setState(() => s.tpUs = v))),
+            Expanded(
+              child: _smallDoubleField('tp, мкс', s.tpUs, (v) {
+                setState(() {
+                  s.tpUs = v;
+                  s.touchTimestamp();
+                });
+              }),
+            ),
             const SizedBox(width: 6),
-            Expanded(child: _smallDoubleField('ts, мкс', s.tsUs, (v) => setState(() => s.tsUs = v))),
+            Expanded(
+              child: _smallDoubleField('ts, мкс', s.tsUs, (v) {
+                setState(() {
+                  s.tsUs = v;
+                  s.touchTimestamp();
+                });
+              }),
+            ),
             const SizedBox(width: 8),
             SizedBox(
               width: 66,
@@ -1283,7 +1431,14 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
               ),
             ),
             const SizedBox(width: 6),
-            Expanded(child: _smallDoubleField('l, мм', s.dustHeightMm, (v) => setState(() => s.dustHeightMm = v))),
+            Expanded(
+              child: _smallDoubleField('l, мм', s.dustHeightMm, (v) {
+                setState(() {
+                  s.dustHeightMm = v;
+                  s.touchTimestamp();
+                });
+              }),
+            ),
             const SizedBox(width: 6),
             Expanded(
               child: TextFormField(
@@ -1295,7 +1450,10 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                   isDense: true,
                   contentPadding: EdgeInsets.symmetric(horizontal: 7, vertical: 6),
                 ),
-                onChanged: (v) => setState(() => s.dropsN = int.tryParse(v.trim())),
+                onChanged: (v) => setState(() {
+                  s.dropsN = int.tryParse(v.trim());
+                  s.touchTimestamp();
+                }),
               ),
             ),
             const SizedBox(width: 8),
@@ -1313,7 +1471,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
-  /// ВКЛАДКА 4: Единая сводная таблица по всем пробам и образцам
+  /// ВКЛАДКА 4: Компактная сводная таблица на экране (исполнитель и дата образца уходят в Excel)
   Widget _buildSummaryTab() {
     final rowsData = <List<String>>[];
     for (final probe in _project.probes) {
