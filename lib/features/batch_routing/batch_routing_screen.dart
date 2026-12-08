@@ -2,10 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../archive/archive_screen.dart';
 import '../deformation/lithotype_db.dart';
+import '../segmentation/vector_polygon_editor.dart';
 
 enum TestRouteType {
   moistureDensity,
@@ -22,18 +25,20 @@ class RoutedSample {
   double? massBeforeG;
   double? massAfterG;
 
-  // Геометрия
+  // Геометрия (либо d и h, либо площадь photoAreaCm2 с фото на А4)
   double? diameterMm;
   double? heightMm;
+  double? photoAreaCm2;
 
   // Плотность взвешиванием в воде (масса образца и масса в сосуде с водой)
   double? sampleMassG;
+  bool sampleMassManual; // true, если пользователь поправил m обр. вручную
   double? inWaterMassG;
   double waterDensityGcm3;
 
-  // Испытания (выбранные маршрутом)
+  // Испытания
   double? loadKn;
-  int pressMode; // 0 = сжатие Rc, 1 = растяжение/раскалывание σp
+  int pressMode; // 0 = сжатие Rc, 1 = растяжение / раскалывание σp
   double? tpUs;
   double? tsUs;
   double? dustHeightMm;
@@ -45,7 +50,9 @@ class RoutedSample {
     this.massAfterG,
     this.diameterMm,
     this.heightMm,
+    this.photoAreaCm2,
     this.sampleMassG,
+    this.sampleMassManual = false,
     this.inWaterMassG,
     this.waterDensityGcm3 = 1.0,
     this.loadKn,
@@ -63,8 +70,9 @@ class RoutedSample {
     return ((massBeforeG! - massAfterG!) / massAfterG!) * 100.0;
   }
 
-  /// Площадь торца цилиндра, см2
+  /// Площадь сечения/скола, см2 (из d или с фото)
   double? get areaCm2 {
+    if (photoAreaCm2 != null && photoAreaCm2! > 0) return photoAreaCm2;
     if (diameterMm == null || diameterMm! <= 0) return null;
     final dCm = diameterMm! / 10.0;
     return (math.pi * dCm * dCm) / 4.0;
@@ -72,15 +80,16 @@ class RoutedSample {
 
   /// Объем цилиндра по размерам d и h, см3
   double? get geomVolumeCm3 {
-    final a = areaCm2;
-    if (a == null || heightMm == null || heightMm! <= 0) return null;
-    return a * (heightMm! / 10.0);
+    if (diameterMm == null || diameterMm! <= 0 || heightMm == null || heightMm! <= 0) return null;
+    final dCm = diameterMm! / 10.0;
+    final hCm = heightMm! / 10.0;
+    return ((math.pi * dCm * dCm) / 4.0) * hCm;
   }
 
   /// Плотность по размерам, г/см3
   double? get geomDensityGcm3 {
     final vol = geomVolumeCm3;
-    final m = (massAfterG != null && massAfterG! > 0) ? massAfterG : sampleMassG;
+    final m = sampleMassG ?? massAfterG ?? massBeforeG;
     if (vol == null || vol <= 0 || m == null || m <= 0) return null;
     return m / vol;
   }
@@ -94,7 +103,7 @@ class RoutedSample {
     return sampleMassG! / volCm3;
   }
 
-  /// Прочность на прессе, МПа
+  /// Прочность на прессе, МПа (сжатие Rc или растяжение σp)
   double? get pressStrengthMpa {
     if (loadKn == null || loadKn! <= 0) return null;
     if (pressMode == 0) {
@@ -102,6 +111,9 @@ class RoutedSample {
       if (a == null || a <= 0) return null;
       return (10.0 * loadKn!) / a;
     } else {
+      if (photoAreaCm2 != null && photoAreaCm2! > 0) {
+        return (10.0 * loadKn!) / photoAreaCm2!;
+      }
       if (diameterMm == null || diameterMm! <= 0 || heightMm == null || heightMm! <= 0) return null;
       final dCm = diameterMm! / 10.0;
       final hCm = heightMm! / 10.0;
@@ -127,7 +139,9 @@ class RoutedSample {
         'massAfterG': massAfterG,
         'diameterMm': diameterMm,
         'heightMm': heightMm,
+        'photoAreaCm2': photoAreaCm2,
         'sampleMassG': sampleMassG,
+        'sampleMassManual': sampleMassManual,
         'inWaterMassG': inWaterMassG,
         'waterDensityGcm3': waterDensityGcm3,
         'loadKn': loadKn,
@@ -144,7 +158,9 @@ class RoutedSample {
         massAfterG: (json['massAfterG'] as num?)?.toDouble(),
         diameterMm: (json['diameterMm'] as num?)?.toDouble(),
         heightMm: (json['heightMm'] as num?)?.toDouble(),
+        photoAreaCm2: (json['photoAreaCm2'] as num?)?.toDouble(),
         sampleMassG: (json['sampleMassG'] as num?)?.toDouble(),
+        sampleMassManual: json['sampleMassManual'] as bool? ?? false,
         inWaterMassG: (json['inWaterMassG'] as num?)?.toDouble(),
         waterDensityGcm3: (json['waterDensityGcm3'] as num?)?.toDouble() ?? 1.0,
         loadKn: (json['loadKn'] as num?)?.toDouble(),
@@ -160,6 +176,7 @@ class ProbeGroup {
   String id;
   String code;
   int plannedCount;
+  int defaultPressMode; // 0 = сжатие Rc, 1 = растяжение σp
   Set<TestRouteType> routes;
   List<RoutedSample> samples;
 
@@ -167,6 +184,7 @@ class ProbeGroup {
     required this.id,
     this.code = '',
     this.plannedCount = 6,
+    this.defaultPressMode = 0,
     Set<TestRouteType>? routes,
     List<RoutedSample>? samples,
   })  : routes = routes ??
@@ -178,7 +196,7 @@ class ProbeGroup {
         samples = samples ??
             List.generate(
               plannedCount > 0 ? plannedCount : 1,
-              (i) => RoutedSample(sampleNo: '${i + 1}'),
+              (i) => RoutedSample(sampleNo: '${i + 1}', pressMode: defaultPressMode),
             );
 
   void syncSampleCount(int count) {
@@ -186,10 +204,17 @@ class ProbeGroup {
     plannedCount = target;
     if (samples.length < target) {
       for (int i = samples.length; i < target; i++) {
-        samples.add(RoutedSample(sampleNo: '${i + 1}'));
+        samples.add(RoutedSample(sampleNo: '${i + 1}', pressMode: defaultPressMode));
       }
     } else if (samples.length > target) {
       samples.removeRange(target, samples.length);
+    }
+  }
+
+  void applyPressModeToAll(int mode) {
+    defaultPressMode = mode;
+    for (final s in samples) {
+      s.pressMode = mode;
     }
   }
 
@@ -197,6 +222,7 @@ class ProbeGroup {
         'id': id,
         'code': code,
         'plannedCount': plannedCount,
+        'defaultPressMode': defaultPressMode,
         'routes': routes.map((e) => e.name).toList(),
         'samples': samples.map((e) => e.toJson()).toList(),
       };
@@ -205,17 +231,19 @@ class ProbeGroup {
     final rawRoutes = (json['routes'] as List<dynamic>?)?.map((e) => e.toString()).toSet() ?? {};
     final parsedRoutes = TestRouteType.values.where((t) => rawRoutes.contains(t.name)).toSet();
     final count = (json['plannedCount'] as num?)?.toInt() ?? 6;
+    final pMode = (json['defaultPressMode'] as num?)?.toInt() ?? 0;
     return ProbeGroup(
       id: json['id'] as String? ?? UniqueKey().toString(),
       code: json['code'] as String? ?? '',
       plannedCount: count,
+      defaultPressMode: pMode,
       routes: parsedRoutes.isNotEmpty
           ? parsedRoutes
           : {TestRouteType.moistureDensity, TestRouteType.dimensions, TestRouteType.press},
       samples: (json['samples'] as List<dynamic>?)
               ?.map((e) => RoutedSample.fromJson(e as Map<String, dynamic>))
               .toList() ??
-          List.generate(count, (i) => RoutedSample(sampleNo: '${i + 1}')),
+          List.generate(count, (i) => RoutedSample(sampleNo: '${i + 1}', pressMode: pMode)),
     );
   }
 }
@@ -313,10 +341,12 @@ class BatchRoutingStorage {
       'Влажность W, %;'
       'Диаметр d, мм;'
       'Высота h, мм;'
+      'Площадь фото, см2;'
       'Плотн. геом., г/см3;'
-      'm образца, г;'
+      'm обр., г;'
       'm в воде, г;'
       'Плотн. в воде, г/см3;'
+      'Вид пресса;'
       'Нагрузка P, кН;'
       'Прочность, МПа;'
       'Vp, м/с;'
@@ -326,6 +356,7 @@ class BatchRoutingStorage {
     for (final probe in project.probes) {
       final pName = probe.code.isNotEmpty ? probe.code : 'Проба';
       for (final s in probe.samples) {
+        final modeLabel = s.pressMode == 0 ? 'Сжатие Rc' : 'Растяжение σp';
         sb.write(
           '$pName;'
           '${s.sampleNo};'
@@ -334,10 +365,12 @@ class BatchRoutingStorage {
           '${_fmtNum(s.moisturePercent, 2)};'
           '${_fmtNum(s.diameterMm, 2)};'
           '${_fmtNum(s.heightMm, 2)};'
+          '${_fmtNum(s.photoAreaCm2, 2)};'
           '${_fmtNum(s.geomDensityGcm3, 3)};'
           '${_fmtNum(s.sampleMassG, 2)};'
           '${_fmtNum(s.inWaterMassG, 2)};'
           '${_fmtNum(s.waterDensityCalcGcm3, 3)};'
+          '$modeLabel;'
           '${_fmtNum(s.loadKn, 2)};'
           '${_fmtNum(s.pressStrengthMpa, 1)};'
           '${_fmtNum(s.vpMs, 0)};'
@@ -346,7 +379,6 @@ class BatchRoutingStorage {
       }
     }
 
-    // UTF-8 BOM помогает Excel корректно распознавать кириллицу; запятая в числах соответствует русской локали
     final bytes = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(sb.toString())];
     final safeTitle = (project.title.isNotEmpty ? project.title : project.id)
         .replaceAll(RegExp(r'[^\w\dА-Яа-я]'), '_');
@@ -485,7 +517,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                         ),
                         const SizedBox(height: 6),
                         const Text(
-                          'Задайте пробы и число образцов, распределите по испытаниям, переключайтесь между вкладками и выгрузите сводную таблицу.',
+                          'Задайте пробы и число образцов, выберите испытания (сжатие/растяжение, фото А4, W/ρ), переключайтесь между вкладками и выгрузите сводную таблицу.',
                           textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                         ),
@@ -604,8 +636,65 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
   void _addProbe() {
     setState(() {
       final idx = _project.probes.length + 1;
-      _project.probes.add(ProbeGroup(id: 'p_${DateTime.now().microsecondsSinceEpoch}', code: 'Проба $idx', plannedCount: 6));
+      _project.probes.add(
+        ProbeGroup(id: 'p_${DateTime.now().microsecondsSinceEpoch}', code: 'Проба $idx', plannedCount: 6),
+      );
     });
+  }
+
+  Future<void> _pickPhotoAreasForProbe(ProbeGroup probe) async {
+    final picker = ImagePicker();
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Площадь по фото для "${probe.code.isNotEmpty ? probe.code : "Проба"}"',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+            ),
+            const SizedBox(height: 10),
+            ListTile(
+              leading: const Icon(Icons.camera_alt_outlined, color: Color(0xFF2563EB)),
+              title: const Text('Сделать фото на А4'),
+              onTap: () => Navigator.pop(ctx, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined, color: Color(0xFFF97316)),
+              title: const Text('Выбрать фото из галереи'),
+              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (source == null || !mounted) return;
+    final XFile? file = await picker.pickImage(source: source, maxWidth: 2400, maxHeight: 2400, imageQuality: 95);
+    if (file == null || !mounted) return;
+
+    final res = await Navigator.push<List<SampleItem>>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => VectorPolygonEditor(imagePath: file.path, returnSamplesMode: true),
+      ),
+    );
+
+    if (res != null && res.isNotEmpty && mounted) {
+      setState(() {
+        if (probe.samples.length < res.length) {
+          probe.syncSampleCount(res.length);
+        }
+        for (int i = 0; i < res.length && i < probe.samples.length; i++) {
+          probe.samples[i].photoAreaCm2 = res[i].areaCm2;
+        }
+      });
+    }
   }
 
   Future<void> _save() async {
@@ -736,6 +825,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
+  /// ВКЛАДКА 1: Пробы, число образцов, маршрут испытаний и выбор Сжатие / Растяжение
   Widget _buildProbesAndRoutingTab() {
     return ListView(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 28),
@@ -814,11 +904,6 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
               ],
             ),
             const SizedBox(height: 8),
-            const Text(
-              'На какие испытания идет проба:',
-              style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF64748B)),
-            ),
-            const SizedBox(height: 4),
             Wrap(
               spacing: 6,
               runSpacing: 4,
@@ -830,6 +915,35 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                 _routeChip(probe, TestRouteType.protodyakonov, 'Протодьяконов'),
               ],
             ),
+            if (probe.routes.contains(TestRouteType.press)) ...[
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  const Text('Режим пресса: ', style: TextStyle(fontSize: 11, color: Color(0xFF475569))),
+                  ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    selected: probe.defaultPressMode == 0,
+                    selectedColor: const Color(0xFF2563EB),
+                    label: Text(
+                      'Сжатие Rc',
+                      style: TextStyle(fontSize: 11, color: probe.defaultPressMode == 0 ? Colors.white : const Color(0xFF334155)),
+                    ),
+                    onSelected: (_) => setState(() => probe.applyPressModeToAll(0)),
+                  ),
+                  const SizedBox(width: 6),
+                  ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    selected: probe.defaultPressMode == 1,
+                    selectedColor: const Color(0xFF059669),
+                    label: Text(
+                      'Растяжение σp',
+                      style: TextStyle(fontSize: 11, color: probe.defaultPressMode == 1 ? Colors.white : const Color(0xFF334155)),
+                    ),
+                    onSelected: (_) => setState(() => probe.applyPressModeToAll(1)),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -863,6 +977,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
+  /// ВКЛАДКА 2: Влажность (m до / m после), размеры d/h и плотность (геом. и в воде, m обр. = m кон авто)
   Widget _buildPhysPropsTab() {
     final relevantProbes = _project.probes
         .where((p) => p.routes.contains(TestRouteType.moistureDensity) || p.routes.contains(TestRouteType.dimensions))
@@ -935,7 +1050,14 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                 ),
                 const SizedBox(width: 5),
                 Expanded(
-                  child: _smallDoubleField('m после, г', s.massAfterG, (v) => setState(() => s.massAfterG = v)),
+                  child: _smallDoubleField('m после, г', s.massAfterG, (v) {
+                    setState(() {
+                      s.massAfterG = v;
+                      if (!s.sampleMassManual) {
+                        s.sampleMassG = v;
+                      }
+                    });
+                  }),
                 ),
                 const SizedBox(width: 5),
                 Expanded(
@@ -951,7 +1073,23 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             Row(
               children: [
                 Expanded(
-                  child: _smallDoubleField('m обр., г', s.sampleMassG, (v) => setState(() => s.sampleMassG = v)),
+                  child: TextFormField(
+                    key: ValueKey('m_sample_${probe.id}_${s.sampleNo}_${s.sampleMassG}'),
+                    initialValue: s.sampleMassG != null ? s.sampleMassG.toString() : '',
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'm обр. (=m кон)',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+                    ),
+                    onChanged: (v) {
+                      setState(() {
+                        s.sampleMassManual = true;
+                        s.sampleMassG = double.tryParse(v.trim().replaceAll(',', '.'));
+                      });
+                    },
+                  ),
                 ),
                 const SizedBox(width: 5),
                 Expanded(
@@ -969,6 +1107,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
+  /// ВКЛАДКА 3: Испытания (Пресс со сжатием/растяжением и фото А4, Ультразвук, Протодьяконов)
   Widget _buildTestsTab() {
     final pressProbes = _project.probesWithRoute(TestRouteType.press);
     final usProbes = _project.probesWithRoute(TestRouteType.ultrasonic);
@@ -978,11 +1117,27 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 28),
       children: [
         if (pressProbes.isNotEmpty) ...[
-          const Text('ПРЕСС (НАГРУЗКА P, кН)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF2563EB))),
+          const Text('ПРЕСС (СЖАТИЕ / РАСТЯЖЕНИЕ, P В кН)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF2563EB))),
           const SizedBox(height: 4),
-          for (final probe in pressProbes)
+          for (final probe in pressProbes) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    probe.code.isNotEmpty ? probe.code : 'Проба',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () => _pickPhotoAreasForProbe(probe),
+                  icon: const Icon(Icons.camera_alt_outlined, size: 15),
+                  label: const Text('Площадь с фото', style: TextStyle(fontSize: 11)),
+                ),
+              ],
+            ),
             for (final s in probe.samples) _buildPressRow(probe, s),
-          const SizedBox(height: 10),
+            const SizedBox(height: 6),
+          ],
         ],
         if (usProbes.isNotEmpty) ...[
           const Text('УЛЬТРАЗВУК (tp, ts, мкс)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF059669))),
@@ -1020,14 +1175,23 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
         child: Row(
           children: [
             SizedBox(
-              width: 96,
-              child: Text(
-                '${probe.code.isNotEmpty ? probe.code : "Проба"} • #${s.sampleNo}',
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+              width: 82,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Обр. ${s.sampleNo}',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
+                  if (s.photoAreaCm2 != null && s.photoAreaCm2! > 0)
+                    Text(
+                      'S=${s.photoAreaCm2!.toStringAsFixed(1)} см²',
+                      style: const TextStyle(fontSize: 10, color: Color(0xFF059669), fontWeight: FontWeight.w600),
+                    ),
+                ],
               ),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 4),
             Expanded(
               child: _smallDoubleField('P, кН', s.loadKn, (v) => setState(() => s.loadKn = v)),
             ),
@@ -1035,18 +1199,28 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             InkWell(
               onTap: () => setState(() => s.pressMode = s.pressMode == 0 ? 1 : 0),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(6)),
-                child: Text(s.pressMode == 0 ? 'Rc' : 'σp', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+                decoration: BoxDecoration(
+                  color: s.pressMode == 0 ? const Color(0xFFEFF6FF) : const Color(0xFFECFDF5),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  s.pressMode == 0 ? 'Сжат. Rc' : 'Раст. σp',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: s.pressMode == 0 ? const Color(0xFF2563EB) : const Color(0xFF059669),
+                  ),
+                ),
               ),
             ),
             const SizedBox(width: 8),
             SizedBox(
-              width: 64,
+              width: 66,
               child: Text(
                 strength != null ? '${strength.toStringAsFixed(1)} МПа' : '—',
                 textAlign: TextAlign.right,
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF2563EB)),
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
               ),
             ),
           ],
@@ -1139,6 +1313,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
+  /// ВКЛАДКА 4: Единая сводная таблица по всем пробам и образцам
   Widget _buildSummaryTab() {
     final rowsData = <List<String>>[];
     for (final probe in _project.probes) {
@@ -1152,6 +1327,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
           s.moisturePercent?.toStringAsFixed(2) ?? '—',
           s.diameterMm?.toStringAsFixed(1) ?? '—',
           s.heightMm?.toStringAsFixed(1) ?? '—',
+          s.photoAreaCm2?.toStringAsFixed(1) ?? '—',
           s.geomDensityGcm3?.toStringAsFixed(2) ?? '—',
           s.sampleMassG?.toStringAsFixed(2) ?? '—',
           s.inWaterMassG?.toStringAsFixed(2) ?? '—',
@@ -1186,6 +1362,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                       DataColumn(label: Text('W, %', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('d, мм', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('h, мм', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                      DataColumn(label: Text('S фото', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('ρ геом.', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('m обр.', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('m вода', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
