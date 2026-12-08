@@ -6,7 +6,6 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../../core/archive_service.dart';
 import '../deformation/lithotype_db.dart';
 import '../segmentation/vector_polygon_editor.dart';
 
@@ -41,7 +40,7 @@ class DeviceOperatorService {
     return (prefs.getString(_deviceOperatorKey) ?? '').trim();
   }
 
-  static Future<String> setOperatorName(String name) async {
+  static Future<void> setOperatorName(String name) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_deviceOperatorKey, name.trim());
   }
@@ -181,7 +180,7 @@ class RoutedSample {
     return a * (heightMm! / 10.0);
   }
 
-  /// Обычная (геометрическая) плотность: масса / объем цилиндра, г/см3 (считается автоматически)
+  /// Обычная (геометрическая) плотность: масса / объем цилиндра, г/см3
   double? get geomDensityGcm3 {
     final vol = geomVolumeCm3;
     final m = massAfterG ?? sampleMassG ?? massBeforeG;
@@ -435,7 +434,6 @@ class BatchRoutingStorage {
     }
   }
 
-  /// Сохраняет партию в хранилище модуля и дублирует запись в общий журнал таблиц
   static Future<void> saveProject(BatchRoutingProject project) async {
     final prefs = await SharedPreferences.getInstance();
     final list = await getProjects();
@@ -472,11 +470,6 @@ class BatchRoutingStorage {
       mirrorList.insert(0, entry);
     }
     await prefs.setString(_journalMirrorKey, jsonEncode(mirrorList));
-
-    try {
-      final dynamic svc = ArchiveService();
-      await svc.saveRecord(entry);
-    } catch (_) {}
   }
 
   static Future<void> deleteProject(String id) async {
@@ -858,7 +851,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     final XFile? file = await picker.pickImage(source: source, maxWidth: 2400, maxHeight: 2400, imageQuality: 95);
     if (file == null || !mounted) return;
 
-    final res = await Navigator.push<List<SampleItem>>(
+    final res = await Navigator.push<List<dynamic>>(
       context,
       MaterialPageRoute(
         builder: (_) => VectorPolygonEditor(imagePath: file.path, returnSamplesMode: true),
@@ -871,8 +864,12 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
           probe.syncSampleCount(res.length);
         }
         for (int i = 0; i < res.length && i < probe.samples.length; i++) {
-          probe.samples[i].splitAreaCm2 = res[i].areaCm2;
-          probe.samples[i].touchTimestamp();
+          final dynamic item = res[i];
+          final double? areaVal = (item.areaCm2 as num?)?.toDouble();
+          if (areaVal != null) {
+            probe.samples[i].splitAreaCm2 = areaVal;
+            probe.samples[i].touchTimestamp();
+          }
         }
       });
     }
@@ -883,7 +880,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     await BatchRoutingStorage.saveProject(_project);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(backgroundColor: Color(0xFF059669), content: Text('Партия сохранена в базе и журнале!')),
+        const SnackBar(backgroundColor: Color(0xFF059669), content: Text('Партия сохранена!')),
       );
     }
   }
@@ -1010,7 +1007,6 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
-  /// ВКЛАДКА 1: Пробы, число образцов, маршрут испытаний и выбор метода пресса
   Widget _buildProbesAndRoutingTab() {
     return ListView(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 28),
@@ -1163,7 +1159,6 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
-  /// ВКЛАДКА 2: Взвешивание (m до / m после, m обр. = m кон авто)
   Widget _buildMoistureTab() {
     final relevantProbes = _project.probes.where((p) => p.routes.contains(TestRouteType.moisture)).toList();
 
@@ -1252,7 +1247,6 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
-  /// ВКЛАДКА 3: Обмер (только d и h; обычная плотность rho_геом считается автоматически)
   Widget _buildDimensionsTab() {
     final relevantProbes = _project.probes.where((p) => p.routes.contains(TestRouteType.dimensions)).toList();
 
@@ -1338,7 +1332,6 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
-  /// ВКЛАДКА 4: Плотность методом вытесненной воды (отдельный экран)
   Widget _buildWaterDensityTab() {
     final relevantProbes = _project.probes.where((p) => p.routes.contains(TestRouteType.waterDensity)).toList();
 
@@ -1447,7 +1440,6 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
-  /// ВКЛАДКА 5: Испытания (Пресс + Площадь раскола вручную или с фото А4; УЗ; Протодьяконов)
   Widget _buildTestsTab() {
     final pressProbes = _project.probesWithRoute(TestRouteType.press);
     final usProbes = _project.probesWithRoute(TestRouteType.ultrasonic);
@@ -1513,68 +1505,64 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
       margin: const EdgeInsets.only(bottom: 5),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Column(
+        child: Row(
           children: [
-            Row(
-              children: [
-                SizedBox(
-                  width: 56,
-                  child: Text('Обр. ${s.sampleNo}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+            SizedBox(
+              width: 56,
+              child: Text('Обр. ${s.sampleNo}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+            ),
+            const SizedBox(width: 4),
+            Expanded(
+              child: _smallDoubleField('P, кН', s.loadKn, (v) {
+                setState(() {
+                  s.loadKn = v;
+                  s.touchTimestamp();
+                });
+              }),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: TextFormField(
+                key: ValueKey('press_split_${probe.id}_${s.sampleNo}_${s.splitAreaCm2}'),
+                initialValue: s.splitAreaCm2 != null ? s.splitAreaCm2.toString() : '',
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'Площадь раскола, см²',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(horizontal: 7, vertical: 6),
                 ),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: _smallDoubleField('P, кН', s.loadKn, (v) {
-                    setState(() {
-                      s.loadKn = v;
-                      s.touchTimestamp();
-                    });
-                  }),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: TextFormField(
-                    key: ValueKey('press_split_${probe.id}_${s.sampleNo}_${s.splitAreaCm2}'),
-                    initialValue: s.splitAreaCm2 != null ? s.splitAreaCm2.toString() : '',
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(
-                      labelText: 'Площадь раскола, см²',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(horizontal: 7, vertical: 6),
-                    ),
-                    onChanged: (v) {
-                      setState(() {
-                        s.splitAreaCm2 = double.tryParse(v.trim().replaceAll(',', '.'));
-                        s.touchTimestamp();
-                      });
-                    },
-                  ),
-                ),
-                const SizedBox(width: 6),
-                InkWell(
-                  onTap: () {
-                    final nextIdx = (s.pressKind.index + 1) % PressTestKind.values.length;
-                    setState(() {
-                      s.pressKind = PressTestKind.values[nextIdx];
-                      s.touchTimestamp();
-                    });
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-                    decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(6)),
-                    child: Text(s.pressKindShortLabel, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                SizedBox(
-                  width: 58,
-                  child: Text(
-                    strength != null ? '${strength.toStringAsFixed(1)}\nМПа' : '—',
-                    textAlign: TextAlign.right,
-                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
-                  ),
-                ),
-              ],
+                onChanged: (v) {
+                  setState(() {
+                    s.splitAreaCm2 = double.tryParse(v.trim().replaceAll(',', '.'));
+                    s.touchTimestamp();
+                  });
+                },
+              ),
+            ),
+            const SizedBox(width: 6),
+            InkWell(
+              onTap: () {
+                final nextIdx = (s.pressKind.index + 1) % PressTestKind.values.length;
+                setState(() {
+                  s.pressKind = PressTestKind.values[nextIdx];
+                  s.touchTimestamp();
+                });
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(6)),
+                child: Text(s.pressKindShortLabel, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+              ),
+            ),
+            const SizedBox(width: 6),
+            SizedBox(
+              width: 58,
+              child: Text(
+                strength != null ? '${strength.toStringAsFixed(1)}\nМПа' : '—',
+                textAlign: TextAlign.right,
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
+              ),
             ),
           ],
         ),
@@ -1690,7 +1678,6 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
-  /// ВКЛАДКА 6: Сводная таблица (с автоматической геометрической плотностью, плотностью в воде и площадью раскола)
   Widget _buildSummaryTab() {
     final rowsData = <List<String>>[];
     for (final probe in _project.probes) {
