@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -524,25 +525,23 @@ class BatchRoutingStorage {
   static String _fmtNum(double? v, int decimals) =>
       v != null ? v.toStringAsFixed(decimals).replaceAll('.', ',') : '';
 
-  static Future<void> exportSummaryCsv({
-    required BuildContext context,
-    required BatchRoutingProject project,
-  }) async {
-    await saveProject(project);
-    if (!context.mounted) return;
-    final operatorName = await DeviceOperatorService.ensureOperatorName(context);
-    final batchLabel = project.displayBatchName;
+  static double? _parseNum(String? raw) {
+    if (raw == null) return null;
+    final cleaned = raw.trim().replaceAll('\u00A0', '').replaceAll(' ', '').replaceAll(',', '.');
+    if (cleaned.isEmpty || cleaned == '—' || cleaned == '-') return null;
+    return double.tryParse(cleaned);
+  }
 
+  static int? _parseInt(String? raw) {
+    final d = _parseNum(raw);
+    return d?.round();
+  }
+
+  static String _buildCsvForProjects(List<BatchRoutingProject> projects, String operatorName) {
     final sb = StringBuffer();
-    sb.write('СВОДНАЯ ТАБЛИЦА ПАРТИИ\r\n');
-    sb.write(
-      'Партия;$batchLabel;'
-      'Порода;${project.lithotype.name};'
-      'Исполнитель;$operatorName\r\n',
-    );
-    sb.write('\r\n');
     sb.write(
       'Партия;'
+      'Порода;'
       'Шифр пробы;'
       'Образец;'
       'Сост. (n/w/d);'
@@ -565,55 +564,82 @@ class BatchRoutingStorage {
       'Дата и время выполнения образца\r\n',
     );
 
-    for (final probe in project.probes) {
-      final probeCode = probe.code.isNotEmpty ? probe.code : '—';
-      for (final s in probe.samples) {
-        sb.write(
-          '$batchLabel;'
-          '$probeCode;'
-          '${s.sampleNo};'
-          '${s.condition};'
-          '${_fmtNum(s.massBeforeG, 2)};'
-          '${_fmtNum(s.massAfterG, 2)};'
-          '${_fmtNum(s.moisturePercent, 2)};'
-          '${_fmtNum(s.diameterMm, 2)};'
-          '${_fmtNum(s.heightMm, 2)};'
-          '${_fmtNum(s.geomDensityGcm3, 3)};'
-          '${_fmtNum(s.sampleMassG, 2)};'
-          '${_fmtNum(s.inWaterMassG, 2)};'
-          '${_fmtNum(s.waterDensityCalcGcm3, 3)};'
-          '${_fmtNum(s.splitAreaCm2, 2)};'
-          '${s.pressKindShortLabel};'
-          '${_fmtNum(s.loadKn, 2)};'
-          '${_fmtNum(s.pressStrengthMpa, 1)};'
-          '${_fmtNum(s.vpMs, 0)};'
-          '${_fmtNum(s.protoHeightPerDropMm, 2)};'
-          '$operatorName;'
-          '${s.recordedAt}\r\n',
-        );
+    for (final project in projects) {
+      final batchLabel = project.displayBatchName.replaceAll(';', ',');
+      final lithoLabel = project.lithotype.name.replaceAll(';', ',');
+      for (final probe in project.probes) {
+        final probeCode = (probe.code.isNotEmpty ? probe.code : '—').replaceAll(';', ',');
+        for (final s in probe.samples) {
+          sb.write(
+            '$batchLabel;'
+            '$lithoLabel;'
+            '$probeCode;'
+            '${s.sampleNo};'
+            '${s.condition};'
+            '${_fmtNum(s.massBeforeG, 2)};'
+            '${_fmtNum(s.massAfterG, 2)};'
+            '${_fmtNum(s.moisturePercent, 2)};'
+            '${_fmtNum(s.diameterMm, 2)};'
+            '${_fmtNum(s.heightMm, 2)};'
+            '${_fmtNum(s.geomDensityGcm3, 3)};'
+            '${_fmtNum(s.sampleMassG, 2)};'
+            '${_fmtNum(s.inWaterMassG, 2)};'
+            '${_fmtNum(s.waterDensityCalcGcm3, 3)};'
+            '${_fmtNum(s.splitAreaCm2, 2)};'
+            '${s.pressKindShortLabel};'
+            '${_fmtNum(s.loadKn, 2)};'
+            '${_fmtNum(s.pressStrengthMpa, 1)};'
+            '${_fmtNum(s.vpMs, 0)};'
+            '${_fmtNum(s.protoHeightPerDropMm, 2)};'
+            '${operatorName.replaceAll(';', ',')};'
+            '${s.recordedAt}\r\n',
+          );
+        }
       }
     }
+    return sb.toString();
+  }
 
-    final bytes = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(sb.toString())];
-    final safeTitle = batchLabel.replaceAll(RegExp(r'[^\w\dА-Яа-я]'), '_');
-    final filename = 'Сводка_партии_$safeTitle.csv';
-
-    File file;
+  static Future<File> _writeExportFile(String filename, List<int> bytes) async {
     try {
       final downloadDir = Directory('/storage/emulated/0/Download');
-      file = File('${downloadDir.path}/$filename');
+      if (!await downloadDir.exists()) {
+        await downloadDir.create(recursive: true);
+      }
+      final file = File('${downloadDir.path}/$filename');
       await file.writeAsBytes(bytes, flush: true);
+      return file;
     } catch (_) {
       final dir = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
-      file = File('${dir.path}/$filename');
+      final file = File('${dir.path}/$filename');
       await file.writeAsBytes(bytes, flush: true);
+      return file;
     }
+  }
+
+  static Future<void> exportProjectsCsv({
+    required BuildContext context,
+    required List<BatchRoutingProject> projects,
+  }) async {
+    if (projects.isEmpty) return;
+    for (final p in projects) {
+      await saveProject(p);
+    }
+    if (!context.mounted) return;
+    final operatorName = await DeviceOperatorService.ensureOperatorName(context);
+    final csvStr = _buildCsvForProjects(projects, operatorName);
+    final bytes = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(csvStr)];
+
+    final baseName = projects.length == 1
+        ? 'Сводка_партии_${projects.first.displayBatchName.replaceAll(RegExp(r'[^\w\dА-Яа-я]'), '_')}'
+        : 'Сводка_партий_${projects.length}_шт_${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+    final file = await _writeExportFile('$baseName.csv', bytes);
 
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: const Color(0xFF059669),
-          content: Text('Сводная таблица сохранена:\n${file.path}'),
+          content: Text('CSV сохранён (${projects.length} партий):\n${file.path}'),
           action: SnackBarAction(
             label: 'Отправить',
             textColor: Colors.white,
@@ -624,38 +650,38 @@ class BatchRoutingStorage {
     }
   }
 
-  static Future<void> exportDesktopJson({
+  static Future<void> exportProjectsJson({
     required BuildContext context,
-    required BatchRoutingProject project,
+    required List<BatchRoutingProject> projects,
   }) async {
-    await saveProject(project);
+    if (projects.isEmpty) return;
+    for (final p in projects) {
+      await saveProject(p);
+    }
     if (!context.mounted) return;
     final operatorName = await DeviceOperatorService.getOperatorName();
-    final payload = {
-      'deviceOperator': operatorName,
-      'project': project.toJson(),
-    };
+    final payload = projects.length == 1
+        ? {
+            'deviceOperator': operatorName,
+            'project': projects.first.toJson(),
+          }
+        : {
+            'deviceOperator': operatorName,
+            'projects': projects.map((p) => p.toJson()).toList(),
+          };
     final jsonStr = const JsonEncoder.withIndent('  ').convert(payload);
     final bytes = utf8.encode(jsonStr);
-    final safeTitle = project.displayBatchName.replaceAll(RegExp(r'[^\w\dА-Яа-я]'), '_');
-    final filename = 'Партия_ПК_$safeTitle.json';
 
-    File file;
-    try {
-      final downloadDir = Directory('/storage/emulated/0/Download');
-      file = File('${downloadDir.path}/$filename');
-      await file.writeAsBytes(bytes, flush: true);
-    } catch (_) {
-      final dir = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
-      file = File('${dir.path}/$filename');
-      await file.writeAsBytes(bytes, flush: true);
-    }
+    final baseName = projects.length == 1
+        ? 'Партия_ПК_${projects.first.displayBatchName.replaceAll(RegExp(r'[^\w\dА-Яа-я]'), '_')}'
+        : 'Партии_ПК_${projects.length}_шт_${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+    final file = await _writeExportFile('$baseName.json', bytes);
 
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: const Color(0xFF2563EB),
-          content: Text('JSON-пакет для ПК сохранён:\n${file.path}'),
+          content: Text('JSON сохранён (${projects.length} партий):\n${file.path}'),
           action: SnackBarAction(
             label: 'Отправить',
             textColor: Colors.white,
@@ -664,6 +690,223 @@ class BatchRoutingStorage {
         ),
       );
     }
+  }
+
+  static Future<void> exportSummaryCsv({
+    required BuildContext context,
+    required BatchRoutingProject project,
+  }) =>
+      exportProjectsCsv(context: context, projects: [project]);
+
+  static Future<void> exportDesktopJson({
+    required BuildContext context,
+    required BatchRoutingProject project,
+  }) =>
+      exportProjectsJson(context: context, projects: [project]);
+
+  static List<BatchRoutingProject> parseJsonContent(String raw) {
+    final decoded = jsonDecode(raw);
+    final nowDate = formatDateTimeNow();
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final rawProjects = >[];
+
+    if (decoded is Map<String, dynamic>) {
+      if (decoded['projects'] is List) {
+        for (final item in decoded['projects'] as List) {
+          if (item is Map<String, dynamic>) rawProjects.add(item);
+        }
+      } else if (decoded['project'] is Map<String, dynamic>) {
+        rawProjects.add(decoded['project'] as Map<String, dynamic>);
+      } else if (decoded.containsKey('probes')) {
+        rawProjects.add(decoded);
+      }
+    } else if (decoded is List) {
+      for (final item in decoded) {
+        if (item is Map<String, dynamic>) rawProjects.add(item);
+      }
+    }
+
+    final result = <BatchRoutingProject>[];
+    for (int i = 0; i < rawProjects.length; i++) {
+      final parsed = BatchRoutingProject.fromJson(rawProjects[i]);
+      result.add(
+        BatchRoutingProject(
+          id: 'Партия #${(stamp + i).toString().substring(9)}',
+          date: parsed.date.isNotEmpty ? parsed.date : nowDate,
+          title: parsed.title.isNotEmpty ? parsed.title : 'Импорт ${i + 1}',
+          lithotypeId: parsed.lithotypeId,
+          probes: parsed.probes.isNotEmpty
+              ? parsed.probes
+              : [ProbeGroup(id: 'p_imp_$i', code: 'Проба 1', plannedCount: 1)],
+        ),
+      );
+    }
+    return result;
+  }
+
+  static PressTestKind _detectPressKind(String? label) {
+    final l = (label ?? '').toLowerCase();
+    if (l.contains('раст') || l.contains('σр')) return PressTestKind.tension;
+    if (l.contains('браз')) return PressTestKind.brazilian;
+    if (l.contains('сфер')) return PressTestKind.spheres;
+    return PressTestKind.compression;
+  }
+
+  static String _matchLithotypeId(String? name) {
+    final clean = (name ?? '').trim().toLowerCase();
+    if (clean.isEmpty) return 'unknown_rock';
+    for (final profile in LithotypeDatabase.profiles) {
+      if (profile.name.toLowerCase().contains(clean) || clean.contains(profile.name.split('/').first.trim().toLowerCase())) {
+        return profile.id;
+      }
+    }
+    return 'unknown_rock';
+  }
+
+  static List<BatchRoutingProject> parseCsvContent(String raw, {String fallbackTitle = 'Импорт CSV'}) {
+    final normalized = raw.replaceFirst('\uFEFF', '').replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    final lines = normalized.split('\n').where((l) => l.trim().isNotEmpty).toList();
+    if (lines.isEmpty) return [];
+
+    String sep = ';';
+    for (final line in lines) {
+      if (line.contains(';') || line.contains(',')) {
+        final semiCount = ';'.allMatches(line).length;
+        final commaCount = ','.allMatches(line).length;
+        sep = semiCount >= commaCount ? ';' : ',';
+        break;
+      }
+    }
+
+    final headers = lines.first.split(sep).map((h) => h.trim().toLowerCase()).toList();
+    final hasHeader = headers.any((h) => h.contains('парти') || h.contains('проб') || h.contains('образец'));
+    final dataLines = hasHeader ? lines.skip(1) : lines;
+
+    int idxCol(List<String> keys, int fallback) {
+      if (!hasHeader) return fallback;
+      for (int i = 0; i < headers.length; i++) {
+        for (final k in keys) {
+          if (headers[i].contains(k)) return i;
+        }
+      }
+      return -1;
+    }
+
+    final iBatch = idxCol(['парти'], 0);
+    final iLitho = idxCol(['пород'], 1);
+    final iProbe = idxCol(['шифр', 'проб'], hasHeader ? -1 : 1);
+    final iSample = idxCol(['образец', 'обр'], hasHeader ? -1 : 2);
+    final iCond = idxCol(['сост'], hasHeader ? -1 : 3);
+    final iMassBefore = idxCol(['m до', 'до, г'], hasHeader ? -1 : 4);
+    final iMassAfter = idxCol(['m после', 'после, г'], hasHeader ? -1 : 5);
+    final iDiam = idxCol(['диаметр', 'd, мм'], hasHeader ? -1 : 7);
+    final iHeight = idxCol(['высота', 'h, мм'], hasHeader ? -1 : 8);
+    final iMassSample = idxCol(['m обр', 'обр., г'], hasHeader ? -1 : 10);
+    final iMassWater = idxCol(['m в воде', 'воде, г'], hasHeader ? -1 : 11);
+    final iSplitArea = idxCol(['площадь', 'раскол'], hasHeader ? -1 : 13);
+    final iPressKind = idxCol(['метод'], hasHeader ? -1 : 14);
+    final iLoad = idxCol(['нагрузк', 'p, кн'], hasHeader ? -1 : 15);
+    final iVp = idxCol(['vp'], hasHeader ? -1 : 17);
+    final iProtoLn = idxCol(['протод', 'l/n'], hasHeader ? -1 : 18);
+    final iTime = idxCol(['дата', 'время'], -1);
+
+    String cell(List<String> cols, int idx) => (idx >= 0 && idx < cols.length) ? cols[idx].trim() : '';
+
+    final Map<String, BatchRoutingProject> projectsMap = {};
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    int pCounter = 0;
+
+    for (final line in dataLines) {
+      if (line.toLowerCase().startsWith('сводная таблица')) continue;
+      final cols = line.split(sep);
+      final batchNameRaw = cell(cols, iBatch);
+      final batchKey = batchNameRaw.isNotEmpty ? batchNameRaw : fallbackTitle;
+
+      final project = projectsMap.putIfAbsent(batchKey, () {
+        pCounter++;
+        return BatchRoutingProject(
+          id: 'Партия #${(stamp + pCounter).toString().substring(9)}',
+          date: formatDateTimeNow(),
+          title: batchKey,
+          lithotypeId: _matchLithotypeId(cell(cols, iLitho)),
+          probes: [],
+        );
+      });
+
+      final probeCodeRaw = cell(cols, iProbe);
+      final probeKey = probeCodeRaw.isNotEmpty ? probeCodeRaw : 'Проба 1';
+      final condRaw = cell(cols, iCond);
+      final cond = ['n', 'w', 'd'].contains(condRaw.toLowerCase()) ? condRaw.toLowerCase() : 'n';
+      final pKind = _detectPressKind(cell(cols, iPressKind));
+
+      ProbeGroup? probe;
+      for (final existing in project.probes) {
+        if (existing.code == probeKey && existing.condition == cond) {
+          probe = existing;
+          break;
+        }
+      }
+      if (probe == null) {
+        probe = ProbeGroup(
+          id: 'pg_${stamp}_${project.probes.length}',
+          code: probeKey,
+          condition: cond,
+          plannedCount: 1,
+          defaultPressKind: pKind,
+          routes: <TestRouteType>{},
+          samples: [],
+        );
+        project.probes.add(probe);
+      }
+
+      final sampleNoRaw = cell(cols, iSample);
+      final massBefore = _parseNum(cell(cols, iMassBefore));
+      final massAfter = _parseNum(cell(cols, iMassAfter));
+      final diam = _parseNum(cell(cols, iDiam));
+      final height = _parseNum(cell(cols, iHeight));
+      final sampleMass = _parseNum(cell(cols, iMassSample)) ?? massAfter;
+      final inWaterMass = _parseNum(cell(cols, iMassWater));
+      final splitArea = _parseNum(cell(cols, iSplitArea));
+      final loadKn = _parseNum(cell(cols, iLoad));
+      final vp = _parseNum(cell(cols, iVp));
+      final protoLn = _parseNum(cell(cols, iProtoLn));
+      final recordedAt = cell(cols, iTime);
+
+      if (massBefore != null || massAfter != null) probe.routes.add(TestRouteType.moisture);
+      if (diam != null || height != null) probe.routes.add(TestRouteType.dimensions);
+      if (sampleMass != null || inWaterMass != null) probe.routes.add(TestRouteType.waterDensity);
+      if (loadKn != null || splitArea != null) probe.routes.add(TestRouteType.press);
+      if (vp != null) probe.routes.add(TestRouteType.ultrasonic);
+      if (protoLn != null) probe.routes.add(TestRouteType.protodyakonov);
+
+      double? tpUs;
+      if (vp != null && vp > 0 && height != null && height > 0) {
+        tpUs = (height / vp) * 1000.0;
+      }
+
+      final sample = RoutedSample(
+        sampleNo: sampleNoRaw.isNotEmpty ? sampleNoRaw : '${probe.samples.length + 1}',
+        condition: cond,
+        recordedAt: recordedAt.isNotEmpty ? recordedAt : null,
+        massBeforeG: massBefore,
+        massAfterG: massAfter,
+        diameterMm: diam,
+        heightMm: height,
+        sampleMassG: sampleMass,
+        sampleMassManual: sampleMass != null && sampleMass != massAfter,
+        inWaterMassG: inWaterMass,
+        splitAreaCm2: splitArea,
+        loadKn: loadKn,
+        pressKind: pKind,
+        tpUs: tpUs,
+        dustHeightMm: protoLn,
+        dropsN: protoLn != null ? 1 : null,
+      );
+      probe.samples.add(sample);
+      probe.plannedCount = probe.samples.length;
+    }
+
+    return projectsMap.values.toList();
   }
 }
 
@@ -677,6 +920,8 @@ class BatchRoutingModuleScreen extends StatefulWidget {
 class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
   List<BatchRoutingProject> _projects = [];
   bool _loading = true;
+  bool _selectionMode = false;
+  final Set<String> _selectedIds = <String>{};
 
   @override
   void initState() {
@@ -689,6 +934,8 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
     if (mounted) {
       setState(() {
         _projects = list;
+        _selectedIds.removeWhere((id) => !_projects.any((p) => p.id == id));
+        if (_selectedIds.isEmpty) _selectionMode = false;
         _loading = false;
       });
     }
@@ -700,6 +947,88 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
       MaterialPageRoute(builder: (_) => BatchRoutingEditorScreen(existingProject: project)),
     );
     _load();
+  }
+
+  Future<void> _importBatchFromFile() async {
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['json', 'csv'],
+      );
+      if (picked == null || picked.files.isEmpty) return;
+      final path = picked.files.first.path;
+      if (path == null) return;
+
+      final file = File(path);
+      final content = await file.readAsString(encoding: utf8);
+      final ext = path.split('.').last.toLowerCase();
+
+      List<BatchRoutingProject> imported = [];
+      if (ext == 'json') {
+        imported = BatchRoutingStorage.parseJsonContent(content);
+      } else {
+        final baseName = picked.files.first.name.replaceAll(RegExp(r'\.csv$', caseSensitive: false), '');
+        imported = BatchRoutingStorage.parseCsvContent(content, fallbackTitle: baseName);
+      }
+
+      if (imported.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(backgroundColor: Color(0xFFDC2626), content: Text('Не удалось распознать данные партий в файле.')),
+          );
+        }
+        return;
+      }
+
+      for (final proj in imported) {
+        await BatchRoutingStorage.saveProject(proj);
+      }
+      await _load();
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFF059669),
+            content: Text('Импортировано партий: ${imported.length}'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(backgroundColor: const Color(0xFFDC2626), content: Text('Ошибка импорта: $e')),
+        );
+      }
+    }
+  }
+
+  List<BatchRoutingProject> get _selectedProjects =>
+      _projects.where((p) => _selectedIds.contains(p.id)).toList();
+
+  void _toggleSelection(String id) {
+    setState(() {
+      if (_selectedIds.contains(id)) {
+        _selectedIds.remove(id);
+        if (_selectedIds.isEmpty) _selectionMode = false;
+      } else {
+        _selectedIds.add(id);
+        _selectionMode = true;
+      }
+    });
+  }
+
+  void _toggleSelectAll() {
+    setState(() {
+      if (_selectedIds.length == _projects.length && _projects.isNotEmpty) {
+        _selectedIds.clear();
+        _selectionMode = false;
+      } else {
+        _selectedIds
+          ..clear()
+          ..addAll(_projects.map((p) => p.id));
+        _selectionMode = _selectedIds.isNotEmpty;
+      }
+    });
   }
 
   Future<void> _confirmAndDeleteProject(BatchRoutingProject project) async {
@@ -741,15 +1070,108 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
-        title: const Text('Проработка партии'),
+        title: Text(_selectionMode ? 'Выбрано: ${_selectedIds.length}' : 'Проработка партии'),
+        actions: [
+          if (_projects.isNotEmpty)
+            IconButton(
+              icon: Icon(
+                _selectionMode ? Icons.check_box : Icons.checklist,
+                color: const Color(0xFF2563EB),
+              ),
+              tooltip: _selectionMode ? 'Выбрать все / снять выбор' : 'Выбрать несколько партий',
+              onPressed: _toggleSelectAll,
+            ),
+          IconButton(
+            icon: const Icon(Icons.file_upload_outlined, color: Color(0xFF2563EB)),
+            tooltip: 'Импорт (.csv / .json)',
+            onPressed: _importBatchFromFile,
+          ),
+          if (_projects.isNotEmpty)
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.file_download_outlined, color: Color(0xFF2563EB)),
+              tooltip: 'Экспорт партий',
+              onSelected: (val) {
+                final targets = _selectionMode && _selectedProjects.isNotEmpty ? _selectedProjects : _projects;
+                if (val == 'csv') {
+                  BatchRoutingStorage.exportProjectsCsv(context: context, projects: targets);
+                } else if (val == 'json') {
+                  BatchRoutingStorage.exportProjectsJson(context: context, projects: targets);
+                }
+              },
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'csv',
+                  child: Text(
+                    _selectionMode && _selectedProjects.isNotEmpty
+                        ? 'Выгрузить выбранные в .csv (${_selectedProjects.length})'
+                        : 'Выгрузить все в .csv (Excel)',
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'json',
+                  child: Text(
+                    _selectionMode && _selectedProjects.isNotEmpty
+                        ? 'Выгрузить выбранные в .json (${_selectedProjects.length})'
+                        : 'Выгрузить все в .json (ПК)',
+                  ),
+                ),
+              ],
+            ),
+        ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: const Color(0xFF2563EB),
-        foregroundColor: Colors.white,
-        onPressed: () => _openEditor(),
-        icon: const Icon(Icons.add),
-        label: const Text('Новая партия', style: TextStyle(fontWeight: FontWeight.bold)),
-      ),
+      floatingActionButton: _selectionMode
+          ? null
+          : FloatingActionButton.extended(
+              backgroundColor: const Color(0xFF2563EB),
+              foregroundColor: Colors.white,
+              onPressed: () => _openEditor(),
+              icon: const Icon(Icons.add),
+              label: const Text('Новая партия', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+      bottomNavigationBar: _selectionMode && _selectedProjects.isNotEmpty
+          ? Container(
+              color: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: SafeArea(
+                top: false,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
+                        onPressed: () => BatchRoutingStorage.exportProjectsCsv(
+                          context: context,
+                          projects: _selectedProjects,
+                        ),
+                        icon: const Icon(Icons.table_view, size: 16),
+                        label: Text('CSV (${_selectedProjects.length})', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+                        onPressed: () => BatchRoutingStorage.exportProjectsJson(
+                          context: context,
+                          projects: _selectedProjects,
+                        ),
+                        icon: const Icon(Icons.data_object, size: 16),
+                        label: Text('JSON (${_selectedProjects.length})', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close, color: Color(0xFF64748B)),
+                      tooltip: 'Снять выделение',
+                      onPressed: () => setState(() {
+                        _selectedIds.clear();
+                        _selectionMode = false;
+                      }),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : null,
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _projects.isEmpty
@@ -771,21 +1193,37 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                         ),
                         const SizedBox(height: 6),
                         const Text(
-                          'Задайте партии и пробы, выберите нужные испытания, дублируйте серии и выгрузите сводную таблицу.',
+                          'Создайте новую партию или импортируйте готовый файл .csv / .json.',
                           textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                         ),
-                        const SizedBox(height: 20),
-                        ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF2563EB),
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                          ),
-                          onPressed: () => _openEditor(),
-                          icon: const Icon(Icons.play_arrow),
-                          label: const Text('Начать проработку', style: TextStyle(fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 18),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          alignment: WrapAlignment.center,
+                          children: [
+                            ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF2563EB),
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              ),
+                              onPressed: () => _openEditor(),
+                              icon: const Icon(Icons.play_arrow),
+                              label: const Text('Начать проработку', style: TextStyle(fontWeight: FontWeight.bold)),
+                            ),
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              ),
+                              onPressed: _importBatchFromFile,
+                              icon: const Icon(Icons.file_upload_outlined),
+                              label: const Text('Импорт .csv / .json'),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -797,13 +1235,24 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                   itemBuilder: (context, idx) {
                     final p = _projects[idx];
                     final totalSamples = p.probes.fold<int>(0, (acc, pr) => acc + pr.samples.length);
+                    final checked = _selectedIds.contains(p.id);
                     return Card(
-                      color: Colors.white,
+                      color: checked ? const Color(0xFFF0F9FF) : Colors.white,
                       margin: const EdgeInsets.only(bottom: 10),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: BorderSide(color: checked ? const Color(0xFF2563EB) : Colors.transparent),
+                      ),
                       child: InkWell(
                         borderRadius: BorderRadius.circular(12),
-                        onTap: () => _openEditor(p),
+                        onLongPress: () => _toggleSelection(p.id),
+                        onTap: () {
+                          if (_selectionMode) {
+                            _toggleSelection(p.id);
+                          } else {
+                            _openEditor(p);
+                          }
+                        },
                         child: Padding(
                           padding: const EdgeInsets.all(12),
                           child: Column(
@@ -811,6 +1260,15 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                             children: [
                               Row(
                                 children: [
+                                  if (_selectionMode)
+                                    Padding(
+                                      padding: const EdgeInsets.only(right: 6),
+                                      child: Checkbox(
+                                        value: checked,
+                                        activeColor: const Color(0xFF2563EB),
+                                        onChanged: (_) => _toggleSelection(p.id),
+                                      ),
+                                    ),
                                   Expanded(
                                     child: Text(
                                       p.displayBatchName,
@@ -825,9 +1283,22 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                                       style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF2563EB)),
                                     ),
                                   ),
-                                  IconButton(
-                                    icon: const Icon(Icons.delete_outline, size: 18, color: Color(0xFF94A3B8)),
-                                    onPressed: () => _confirmAndDeleteProject(p),
+                                  PopupMenuButton<String>(
+                                    icon: const Icon(Icons.more_vert, size: 18, color: Color(0xFF64748B)),
+                                    onSelected: (val) {
+                                      if (val == 'csv') {
+                                        BatchRoutingStorage.exportSummaryCsv(context: context, project: p);
+                                      } else if (val == 'json') {
+                                        BatchRoutingStorage.exportDesktopJson(context: context, project: p);
+                                      } else if (val == 'delete') {
+                                        _confirmAndDeleteProject(p);
+                                      }
+                                    },
+                                    itemBuilder: (_) => const [
+                                      PopupMenuItem(value: 'csv', child: Text('Экспорт в .csv')),
+                                      PopupMenuItem(value: 'json', child: Text('Экспорт в .json')),
+                                      PopupMenuItem(value: 'delete', child: Text('Удалить', style: TextStyle(color: Color(0xFFDC2626)))),
+                                    ],
                                   ),
                                 ],
                               ),
@@ -933,7 +1404,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
           id: 'p_${DateTime.now().microsecondsSinceEpoch}',
           code: 'Проба $idx',
           plannedCount: 6,
-          routes: <TestRouteType>{}, // Испытания не заполняются при регистрации
+          routes: <TestRouteType>{},
         ),
       );
     });
