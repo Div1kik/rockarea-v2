@@ -306,12 +306,7 @@ class ProbeGroup {
     this.defaultPressKind = PressTestKind.compression,
     Set<TestRouteType>? routes,
     List<RoutedSample>? samples,
-  })  : routes = routes ??
-            {
-              TestRouteType.moisture,
-              TestRouteType.dimensions,
-              TestRouteType.press,
-            },
+  })  : routes = routes ?? <TestRouteType>{},
         samples = samples ??
             List.generate(
               plannedCount > 0 ? plannedCount : 1,
@@ -358,6 +353,7 @@ class ProbeGroup {
     required String newId,
     required String newCode,
     PressTestKind? overridePressKind,
+    Set<TestRouteType>? overrideRoutes,
   }) {
     final kind = overridePressKind ?? defaultPressKind;
     return ProbeGroup(
@@ -366,7 +362,9 @@ class ProbeGroup {
       condition: condition,
       plannedCount: plannedCount,
       defaultPressKind: kind,
-      routes: Set<TestRouteType>.from(routes),
+      routes: overrideRoutes != null
+          ? Set<TestRouteType>.from(overrideRoutes)
+          : Set<TestRouteType>.from(routes),
       samples: List.generate(
         plannedCount > 0 ? plannedCount : 1,
         (i) => RoutedSample(
@@ -408,9 +406,7 @@ class ProbeGroup {
       condition: cond,
       plannedCount: count,
       defaultPressKind: parsedKind,
-      routes: parsedRoutes.isNotEmpty
-          ? parsedRoutes
-          : {TestRouteType.moisture, TestRouteType.dimensions, TestRouteType.press},
+      routes: parsedRoutes,
       samples: (json['samples'] as List<dynamic>?)
               ?.map((e) => RoutedSample.fromJson(e as Map<String, dynamic>))
               .toList() ??
@@ -436,6 +432,8 @@ class BatchRoutingProject {
     this.lithotypeId = 'unknown_rock',
     List<ProbeGroup>? probes,
   }) : probes = probes ?? [ProbeGroup(id: 'p_1', code: 'Проба 1', plannedCount: 6)];
+
+  String get displayBatchName => title.trim().isNotEmpty ? title.trim() : id;
 
   LithotypeProfile get lithotype => LithotypeDatabase.getById(lithotypeId);
 
@@ -502,7 +500,7 @@ class BatchRoutingStorage {
     final entry = {
       'id': project.id,
       'source': 'batch_routing',
-      'title': project.title.isNotEmpty ? project.title : project.id,
+      'title': project.displayBatchName,
       'date': project.date,
       'savedAt': formatDateTimeNow(),
       'data': project.toJson(),
@@ -533,17 +531,19 @@ class BatchRoutingStorage {
     await saveProject(project);
     if (!context.mounted) return;
     final operatorName = await DeviceOperatorService.ensureOperatorName(context);
+    final batchLabel = project.displayBatchName;
 
     final sb = StringBuffer();
-    sb.write('СВОДНАЯ ТАБЛИЦА ПРОРАБОТКИ ПАРТИИ\r\n');
+    sb.write('СВОДНАЯ ТАБЛИЦА ПАРТИИ\r\n');
     sb.write(
-      'Партия;${project.title.isNotEmpty ? project.title : project.id};'
+      'Партия;$batchLabel;'
       'Порода;${project.lithotype.name};'
       'Исполнитель;$operatorName\r\n',
     );
     sb.write('\r\n');
     sb.write(
-      'Проба;'
+      'Партия;'
+      'Шифр пробы;'
       'Образец;'
       'Сост. (n/w/d);'
       'm до, г;'
@@ -566,10 +566,11 @@ class BatchRoutingStorage {
     );
 
     for (final probe in project.probes) {
-      final pName = probe.code.isNotEmpty ? probe.code : 'Проба';
+      final probeCode = probe.code.isNotEmpty ? probe.code : '—';
       for (final s in probe.samples) {
         sb.write(
-          '$pName;'
+          '$batchLabel;'
+          '$probeCode;'
           '${s.sampleNo};'
           '${s.condition};'
           '${_fmtNum(s.massBeforeG, 2)};'
@@ -594,8 +595,7 @@ class BatchRoutingStorage {
     }
 
     final bytes = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(sb.toString())];
-    final safeTitle = (project.title.isNotEmpty ? project.title : project.id)
-        .replaceAll(RegExp(r'[^\w\dА-Яа-я]'), '_');
+    final safeTitle = batchLabel.replaceAll(RegExp(r'[^\w\dА-Яа-я]'), '_');
     final filename = 'Сводка_партии_$safeTitle.csv';
 
     File file;
@@ -637,8 +637,7 @@ class BatchRoutingStorage {
     };
     final jsonStr = const JsonEncoder.withIndent('  ').convert(payload);
     final bytes = utf8.encode(jsonStr);
-    final safeTitle = (project.title.isNotEmpty ? project.title : project.id)
-        .replaceAll(RegExp(r'[^\w\dА-Яа-я]'), '_');
+    final safeTitle = project.displayBatchName.replaceAll(RegExp(r'[^\w\dА-Яа-я]'), '_');
     final filename = 'Партия_ПК_$safeTitle.json';
 
     File file;
@@ -738,7 +737,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                         ),
                         const SizedBox(height: 6),
                         const Text(
-                          'Задайте пробы и число образцов, выберите маршруты (взвешивание, обмер, плотность в воде, пресс) и выгрузите сводную таблицу.',
+                          'Задайте партии и пробы, выберите нужные испытания, дублируйте серии и выгрузите сводную таблицу.',
                           textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                         ),
@@ -780,7 +779,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      p.title.isNotEmpty ? p.title : p.id,
+                                      p.displayBatchName,
                                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF0F172A)),
                                     ),
                                   ),
@@ -843,6 +842,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
           date: dateStr,
         );
     _titleCtrl = TextEditingController(text: _project.title);
+    _autoSaveSilently();
   }
 
   @override
@@ -852,11 +852,58 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     super.dispose();
   }
 
+  Future<void> _autoSaveSilently() async {
+    _project.title = _titleCtrl.text.trim();
+    await BatchRoutingStorage.saveProject(_project);
+  }
+
+  void _mutateAndAutoSave(VoidCallback action) {
+    setState(action);
+    _autoSaveSilently();
+  }
+
+  Future<bool> _confirmExit() async {
+    await _autoSaveSilently();
+    if (!mounted) return true;
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: const Text(
+          'Выйти из проработки партии?',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+        ),
+        content: const Text(
+          'Данные автоматически сохранены в базе партии и зеркале журнала. Выйти на предыдущий экран?',
+          style: TextStyle(fontSize: 12, color: Color(0xFF475569)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Остаться'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Выйти'),
+          ),
+        ],
+      ),
+    );
+    return leave ?? false;
+  }
+
   void _addProbe() {
-    setState(() {
+    _mutateAndAutoSave(() {
       final idx = _project.probes.length + 1;
       _project.probes.add(
-        ProbeGroup(id: 'p_${DateTime.now().microsecondsSinceEpoch}', code: 'Проба $idx', plannedCount: 6),
+        ProbeGroup(
+          id: 'p_${DateTime.now().microsecondsSinceEpoch}',
+          code: 'Проба $idx',
+          plannedCount: 6,
+          routes: <TestRouteType>{}, // Испытания не заполняются при регистрации
+        ),
       );
     });
   }
@@ -865,12 +912,13 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     final source = _project.probes[index];
     final nextNum = _project.probes.length + 1;
     final baseCode = source.code.isNotEmpty ? source.code : 'Проба';
-    setState(() {
+    _mutateAndAutoSave(() {
       _project.probes.insert(
         index + 1,
         source.cloneWith(
           newId: 'p_${DateTime.now().microsecondsSinceEpoch}',
           newCode: '$baseCode ($nextNum)',
+          overrideRoutes: Set<TestRouteType>.from(source.routes), // Выбранные испытания копируются
         ),
       );
     });
@@ -966,7 +1014,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                   ],
                 ),
                 const SizedBox(height: 8),
-                const Text('Основной метод пресса:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                const Text('Основной метод пресса (отметите маршруты на карточке):', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 4),
                 Wrap(
                   spacing: 6,
@@ -1013,7 +1061,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                 final prefix = prefixCtrl.text.trim().isNotEmpty ? prefixCtrl.text.trim() : 'Проба';
                 final pairedKind = kind == PressTestKind.compression ? PressTestKind.tension : PressTestKind.compression;
 
-                setState(() {
+                _mutateAndAutoSave(() {
                   if (_project.probes.length == 1 &&
                       _project.probes.first.code == 'Проба 1' &&
                       _project.probes.first.samples.every((s) => s.massBeforeG == null && s.loadKn == null)) {
@@ -1029,6 +1077,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                         condition: cond,
                         plannedCount: perProbe,
                         defaultPressKind: kind,
+                        routes: <TestRouteType>{},
                       ),
                     );
                     if (createPairedTension) {
@@ -1039,6 +1088,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                           condition: cond,
                           plannedCount: perProbe,
                           defaultPressKind: pairedKind,
+                          routes: <TestRouteType>{},
                         ),
                       );
                     }
@@ -1098,7 +1148,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
 
     if (res != null && res.isNotEmpty && mounted) {
-      setState(() {
+      _mutateAndAutoSave(() {
         if (probe.samples.length < res.length) {
           probe.syncSampleCount(res.length);
         }
@@ -1114,12 +1164,11 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     }
   }
 
-  Future<void> _save() async {
-    _project.title = _titleCtrl.text.trim();
-    await BatchRoutingStorage.saveProject(_project);
+  Future<void> _saveWithFeedback() async {
+    await _autoSaveSilently();
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(backgroundColor: Color(0xFF059669), content: Text('Партия сохранена!')),
+        const SnackBar(backgroundColor: Color(0xFF059669), content: Text('Партия сохранена автоматически!')),
       );
     }
   }
@@ -1128,120 +1177,146 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
   Widget build(BuildContext context) {
     _project.title = _titleCtrl.text.trim();
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
-      appBar: AppBar(
-        title: Text(_project.title.isNotEmpty ? _project.title : 'Проработка партии'),
-        actions: [
-          IconButton(
-            icon: Icon(
-              _headerCollapsed ? Icons.unfold_more : Icons.unfold_less,
-              color: const Color(0xFF475569),
-            ),
-            tooltip: _headerCollapsed ? 'Развернуть шапку' : 'Свернуть шапку',
-            onPressed: () => setState(() => _headerCollapsed = !_headerCollapsed),
-          ),
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.file_download_outlined, color: Color(0xFF2563EB)),
-            tooltip: 'Выгрузка',
-            onSelected: (val) async {
-              await _save();
-              if (!context.mounted) return;
-              if (val == 'csv') {
-                BatchRoutingStorage.exportSummaryCsv(context: context, project: _project);
-              } else if (val == 'json') {
-                BatchRoutingStorage.exportDesktopJson(context: context, project: _project);
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        final shouldLeave = await _confirmExit();
+        if (shouldLeave && context.mounted) {
+          Navigator.of(context).pop();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF8FAFC),
+        appBar: AppBar(
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            onPressed: () async {
+              final shouldLeave = await _confirmExit();
+              if (shouldLeave && context.mounted) {
+                Navigator.of(context).pop();
               }
             },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'csv', child: Text('Сводная таблица (.csv / Excel)')),
-              PopupMenuItem(value: 'json', child: Text('Пакет для ПК (.json)')),
+          ),
+          title: Text(_project.displayBatchName),
+          actions: [
+            IconButton(
+              icon: Icon(
+                _headerCollapsed ? Icons.unfold_more : Icons.unfold_less,
+                color: const Color(0xFF475569),
+              ),
+              tooltip: _headerCollapsed ? 'Развернуть шапку' : 'Свернуть шапку',
+              onPressed: () => setState(() => _headerCollapsed = !_headerCollapsed),
+            ),
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.file_download_outlined, color: Color(0xFF2563EB)),
+              tooltip: 'Выгрузка',
+              onSelected: (val) async {
+                await _autoSaveSilently();
+                if (!context.mounted) return;
+                if (val == 'csv') {
+                  BatchRoutingStorage.exportSummaryCsv(context: context, project: _project);
+                } else if (val == 'json') {
+                  BatchRoutingStorage.exportDesktopJson(context: context, project: _project);
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'csv', child: Text('Сводная таблица (.csv / Excel)')),
+                PopupMenuItem(value: 'json', child: Text('Пакет для ПК (.json)')),
+              ],
+            ),
+            IconButton(
+              icon: const Icon(Icons.save_outlined, color: Color(0xFF2563EB)),
+              tooltip: 'Сохранить сейчас',
+              onPressed: _saveWithFeedback,
+            ),
+          ],
+          bottom: TabBar(
+            controller: _tabCtrl,
+            isScrollable: true,
+            labelColor: const Color(0xFF2563EB),
+            unselectedLabelColor: const Color(0xFF64748B),
+            indicatorColor: const Color(0xFF2563EB),
+            labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+            tabs: const [
+              Tab(text: '1. Пробы и маршрут'),
+              Tab(text: '2. Взвешивание (W)'),
+              Tab(text: '3. Обмер (d, h)'),
+              Tab(text: '4. Плотность (вода)'),
+              Tab(text: '5. Испытания'),
+              Tab(text: '6. Сводная'),
             ],
           ),
-          IconButton(
-            icon: const Icon(Icons.save_outlined, color: Color(0xFF2563EB)),
-            onPressed: _save,
-          ),
-        ],
-        bottom: TabBar(
-          controller: _tabCtrl,
-          isScrollable: true,
-          labelColor: const Color(0xFF2563EB),
-          unselectedLabelColor: const Color(0xFF64748B),
-          indicatorColor: const Color(0xFF2563EB),
-          labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-          tabs: const [
-            Tab(text: '1. Пробы и маршрут'),
-            Tab(text: '2. Взвешивание (W)'),
-            Tab(text: '3. Обмер (d, h)'),
-            Tab(text: '4. Плотность (вода)'),
-            Tab(text: '5. Испытания'),
-            Tab(text: '6. Сводная'),
-          ],
         ),
-      ),
-      body: Column(
-        children: [
-          if (!_headerCollapsed) ...[
-            Container(
-              color: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              child: Row(
+        body: Column(
+          children: [
+            if (!_headerCollapsed) ...[
+              Container(
+                color: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      flex: 2,
+                      child: TextField(
+                        controller: _titleCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Название партии',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        ),
+                        onChanged: (_) {
+                          setState(() {});
+                          _autoSaveSilently();
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      flex: 2,
+                      child: DropdownButtonFormField<String>(
+                        value: _project.lithotypeId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Порода',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        ),
+                        items: LithotypeDatabase.profiles
+                            .map((p) => DropdownMenuItem(
+                                  value: p.id,
+                                  child: Text(p.name.split('/').first.trim(), overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                                ))
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) {
+                            _mutateAndAutoSave(() => _project.lithotypeId = v);
+                          }
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1, color: Color(0xFFE2E8F0)),
+            ],
+            Expanded(
+              child: TabBarView(
+                controller: _tabCtrl,
                 children: [
-                  Expanded(
-                    flex: 2,
-                    child: TextField(
-                      controller: _titleCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Название партии',
-                        border: OutlineInputBorder(),
-                        isDense: true,
-                        contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    flex: 2,
-                    child: DropdownButtonFormField<String>(
-                      value: _project.lithotypeId,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Порода',
-                        border: OutlineInputBorder(),
-                        isDense: true,
-                        contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                      ),
-                      items: LithotypeDatabase.profiles
-                          .map((p) => DropdownMenuItem(
-                                value: p.id,
-                                child: Text(p.name.split('/').first.trim(), overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
-                              ))
-                          .toList(),
-                      onChanged: (v) {
-                        if (v != null) setState(() => _project.lithotypeId = v);
-                      },
-                    ),
-                  ),
+                  _buildProbesAndRoutingTab(),
+                  _buildMoistureTab(),
+                  _buildDimensionsTab(),
+                  _buildWaterDensityTab(),
+                  _buildTestsTab(),
+                  _buildSummaryTab(),
                 ],
               ),
             ),
-            const Divider(height: 1, color: Color(0xFFE2E8F0)),
           ],
-          Expanded(
-            child: TabBarView(
-              controller: _tabCtrl,
-              children: [
-                _buildProbesAndRoutingTab(),
-                _buildMoistureTab(),
-                _buildDimensionsTab(),
-                _buildWaterDensityTab(),
-                _buildTestsTab(),
-                _buildSummaryTab(),
-              ],
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -1309,11 +1384,13 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                       isDense: true,
                       contentPadding: EdgeInsets.symmetric(horizontal: 7, vertical: 6),
                     ),
-                    onChanged: (v) => probe.code = v.trim(),
+                    onChanged: (v) {
+                      probe.code = v.trim();
+                      _autoSaveSilently();
+                    },
                   ),
                 ),
                 const SizedBox(width: 4),
-                // Компактный выбор состояния n / w / d прямо в строке шифра
                 _condMiniSelector(probe),
                 const SizedBox(width: 4),
                 SizedBox(
@@ -1331,7 +1408,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                     onChanged: (v) {
                       final n = int.tryParse(v.trim());
                       if (n != null && n > 0) {
-                        setState(() => probe.syncSampleCount(n));
+                        _mutateAndAutoSave(() => probe.syncSampleCount(n));
                       }
                     },
                   ),
@@ -1345,7 +1422,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                 ),
                 if (_project.probes.length > 1)
                   InkWell(
-                    onTap: () => setState(() => _project.probes.removeAt(index)),
+                    onTap: () => _mutateAndAutoSave(() => _project.probes.removeAt(index)),
                     child: const Padding(
                       padding: EdgeInsets.symmetric(horizontal: 2),
                       child: Icon(Icons.close, size: 17, color: Color(0xFF94A3B8)),
@@ -1398,7 +1475,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
         children: [
           for (final c in ['n', 'w', 'd'])
             InkWell(
-              onTap: () => setState(() => probe.applyConditionToAll(c)),
+              onTap: () => _mutateAndAutoSave(() => probe.applyConditionToAll(c)),
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
                 decoration: BoxDecoration(
@@ -1430,7 +1507,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
         label,
         style: TextStyle(fontSize: 11, color: selected ? Colors.white : const Color(0xFF334155)),
       ),
-      onSelected: (_) => setState(() => probe.applyPressKindToAll(kind)),
+      onSelected: (_) => _mutateAndAutoSave(() => probe.applyPressKindToAll(kind)),
     );
   }
 
@@ -1450,7 +1527,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
         ),
       ),
       onSelected: (val) {
-        setState(() {
+        _mutateAndAutoSave(() {
           if (val) {
             probe.routes.add(type);
           } else {
@@ -1516,7 +1593,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             const SizedBox(width: 6),
             Expanded(
               child: _smallDoubleField('m до, г', s.massBeforeG, (v) {
-                setState(() {
+                _mutateAndAutoSave(() {
                   s.massBeforeG = v;
                   s.touchTimestamp();
                 });
@@ -1525,7 +1602,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             const SizedBox(width: 6),
             Expanded(
               child: _smallDoubleField('m после, г', s.massAfterG, (v) {
-                setState(() {
+                _mutateAndAutoSave(() {
                   s.massAfterG = v;
                   if (!s.sampleMassManual) {
                     s.sampleMassG = v;
@@ -1604,7 +1681,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             const SizedBox(width: 6),
             Expanded(
               child: _smallDoubleField('d, мм', s.diameterMm, (v) {
-                setState(() {
+                _mutateAndAutoSave(() {
                   s.diameterMm = v;
                   s.touchTimestamp();
                 });
@@ -1613,7 +1690,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             const SizedBox(width: 6),
             Expanded(
               child: _smallDoubleField('h, мм', s.heightMm, (v) {
-                setState(() {
+                _mutateAndAutoSave(() {
                   s.heightMm = v;
                   s.touchTimestamp();
                 });
@@ -1708,7 +1785,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                       contentPadding: EdgeInsets.symmetric(horizontal: 7, vertical: 6),
                     ),
                     onChanged: (v) {
-                      setState(() {
+                      _mutateAndAutoSave(() {
                         s.sampleMassManual = true;
                         s.sampleMassG = double.tryParse(v.trim().replaceAll(',', '.'));
                         s.touchTimestamp();
@@ -1719,7 +1796,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                 const SizedBox(width: 6),
                 Expanded(
                   child: _smallDoubleField('m в воде, г', s.inWaterMassG, (v) {
-                    setState(() {
+                    _mutateAndAutoSave(() {
                       s.inWaterMassG = v;
                       s.touchTimestamp();
                     });
@@ -1728,7 +1805,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                 const SizedBox(width: 6),
                 Expanded(
                   child: _smallDoubleField('ρ воды', s.waterDensityGcm3, (v) {
-                    setState(() {
+                    _mutateAndAutoSave(() {
                       s.waterDensityGcm3 = v ?? 1.0;
                       s.touchTimestamp();
                     });
@@ -1816,7 +1893,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             const SizedBox(width: 4),
             Expanded(
               child: _smallDoubleField('P, кН', s.loadKn, (v) {
-                setState(() {
+                _mutateAndAutoSave(() {
                   s.loadKn = v;
                   s.touchTimestamp();
                 });
@@ -1835,7 +1912,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                   contentPadding: EdgeInsets.symmetric(horizontal: 7, vertical: 6),
                 ),
                 onChanged: (v) {
-                  setState(() {
+                  _mutateAndAutoSave(() {
                     s.splitAreaCm2 = double.tryParse(v.trim().replaceAll(',', '.'));
                     s.touchTimestamp();
                   });
@@ -1846,7 +1923,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             InkWell(
               onTap: () {
                 final nextIdx = (s.pressKind.index + 1) % PressTestKind.values.length;
-                setState(() {
+                _mutateAndAutoSave(() {
                   s.pressKind = PressTestKind.values[nextIdx];
                   s.touchTimestamp();
                 });
@@ -1884,7 +1961,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             SizedBox(
               width: 96,
               child: Text(
-                '${probe.code.isNotEmpty ? probe.code : "Проба"} • #${s.sampleNo}',
+                '${probe.code.isNotEmpty ? probe.code : "—"} • #${s.sampleNo}',
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
               ),
@@ -1892,7 +1969,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             const SizedBox(width: 6),
             Expanded(
               child: _smallDoubleField('tp, мкс', s.tpUs, (v) {
-                setState(() {
+                _mutateAndAutoSave(() {
                   s.tpUs = v;
                   s.touchTimestamp();
                 });
@@ -1901,7 +1978,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             const SizedBox(width: 6),
             Expanded(
               child: _smallDoubleField('ts, мкс', s.tsUs, (v) {
-                setState(() {
+                _mutateAndAutoSave(() {
                   s.tsUs = v;
                   s.touchTimestamp();
                 });
@@ -1934,7 +2011,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             SizedBox(
               width: 96,
               child: Text(
-                '${probe.code.isNotEmpty ? probe.code : "Проба"} • #${s.sampleNo}',
+                '${probe.code.isNotEmpty ? probe.code : "—"} • #${s.sampleNo}',
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
               ),
@@ -1942,7 +2019,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             const SizedBox(width: 6),
             Expanded(
               child: _smallDoubleField('l, мм', s.dustHeightMm, (v) {
-                setState(() {
+                _mutateAndAutoSave(() {
                   s.dustHeightMm = v;
                   s.touchTimestamp();
                 });
@@ -1959,7 +2036,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                   isDense: true,
                   contentPadding: EdgeInsets.symmetric(horizontal: 7, vertical: 6),
                 ),
-                onChanged: (v) => setState(() {
+                onChanged: (v) => _mutateAndAutoSave(() {
                   s.dropsN = int.tryParse(v.trim());
                   s.touchTimestamp();
                 }),
@@ -1981,12 +2058,14 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
   }
 
   Widget _buildSummaryTab() {
+    final batchLabel = _project.displayBatchName;
     final rowsData = <List<String>>[];
     for (final probe in _project.probes) {
-      final pLabel = probe.code.isNotEmpty ? probe.code : 'Проба';
+      final probeLabel = probe.code.isNotEmpty ? probe.code : '—';
       for (final s in probe.samples) {
         rowsData.add([
-          pLabel,
+          batchLabel,
+          probeLabel,
           s.sampleNo,
           s.condition,
           s.massBeforeG?.toStringAsFixed(2) ?? '—',
@@ -2022,7 +2101,8 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                     dataRowMinHeight: 32,
                     dataRowMaxHeight: 36,
                     columns: const [
-                      DataColumn(label: Text('Проба', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                      DataColumn(label: Text('Партия', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                      DataColumn(label: Text('Шифр', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('Обр.', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('Сост.', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('m до', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
@@ -2057,7 +2137,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                 child: ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
                   onPressed: () async {
-                    await _save();
+                    await _autoSaveSilently();
                     if (context.mounted) {
                       BatchRoutingStorage.exportSummaryCsv(context: context, project: _project);
                     }
@@ -2071,7 +2151,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                 child: ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
                   onPressed: () async {
-                    await _save();
+                    await _autoSaveSilently();
                     if (context.mounted) {
                       BatchRoutingStorage.exportDesktopJson(context: context, project: _project);
                     }
