@@ -13,6 +13,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Clean invalid CR characters in tracked paths
+        shell: bash
+        run: |
+          while IFS= read -r -d '' f; do
+            clean=$(printf '%s' "$f" | tr -d '\r')
+            if [ "$f" != "$clean" ]; then
+              if [ -e "$clean" ] || git ls-files --error-unmatch "$clean" >/dev/null 2>&1; then
+                git rm -f -- "$f" || rm -f -- "$f"
+              else
+                mv -- "$f" "$clean"
+                git add -- "$clean"
+                git rm --cached -f -- "$f" || true
+              fi
+            fi
+          done < <(git ls-files -z)
+
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
