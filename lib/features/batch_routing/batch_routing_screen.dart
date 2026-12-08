@@ -702,6 +702,40 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
     _load();
   }
 
+  Future<void> _confirmAndDeleteProject(BatchRoutingProject project) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: const Text(
+          'Удалить партию?',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+        ),
+        content: Text(
+          'Партия «${project.displayBatchName}» и все введённые пробы будут удалены без возможности восстановления.',
+          style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626), foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      await BatchRoutingStorage.deleteProject(project.id);
+      _load();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -793,10 +827,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                                   ),
                                   IconButton(
                                     icon: const Icon(Icons.delete_outline, size: 18, color: Color(0xFF94A3B8)),
-                                    onPressed: () async {
-                                      await BatchRoutingStorage.deleteProject(p.id);
-                                      _load();
-                                    },
+                                    onPressed: () => _confirmAndDeleteProject(p),
                                   ),
                                 ],
                               ),
@@ -918,10 +949,40 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
         source.cloneWith(
           newId: 'p_${DateTime.now().microsecondsSinceEpoch}',
           newCode: '$baseCode ($nextNum)',
-          overrideRoutes: Set<TestRouteType>.from(source.routes), // Выбранные испытания копируются
+          overrideRoutes: Set<TestRouteType>.from(source.routes),
         ),
       );
     });
+  }
+
+  String _routeShortTitle(TestRouteType t) {
+    switch (t) {
+      case TestRouteType.moisture:
+        return 'Взвешивание (W)';
+      case TestRouteType.dimensions:
+        return 'Обмер (d, h)';
+      case TestRouteType.waterDensity:
+        return 'Плотность (вода)';
+      case TestRouteType.press:
+        return 'Пресс';
+      case TestRouteType.ultrasonic:
+        return 'Ультразвук';
+      case TestRouteType.protodyakonov:
+        return 'Протодьяконов';
+    }
+  }
+
+  String _pressKindLabel(PressTestKind k) {
+    switch (k) {
+      case PressTestKind.compression:
+        return 'Сжатие Rc';
+      case PressTestKind.tension:
+        return 'Растяжение σр';
+      case PressTestKind.brazilian:
+        return 'Бразильский';
+      case PressTestKind.spheres:
+        return 'Сфер. инд.';
+    }
   }
 
   Future<void> _openBatchGeneratorDialog() async {
@@ -930,8 +991,10 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     final startIdxCtrl = TextEditingController(text: '1');
     final samplesCtrl = TextEditingController(text: '6');
     String cond = 'n';
+    final selectedRoutes = <TestRouteType>{};
     PressTestKind kind = PressTestKind.compression;
-    bool createPairedTension = true;
+    bool createPairedPress = false;
+    PressTestKind pairedKind = PressTestKind.tension;
 
     await showDialog<void>(
       context: context,
@@ -1013,40 +1076,95 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                     ],
                   ],
                 ),
-                const SizedBox(height: 8),
-                const Text('Основной метод пресса (отметите маршруты на карточке):', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 10),
+                const Text('Испытания для всей серии:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 4),
                 Wrap(
                   spacing: 6,
                   runSpacing: 4,
                   children: [
-                    ChoiceChip(
-                      visualDensity: VisualDensity.compact,
-                      selected: kind == PressTestKind.compression,
-                      selectedColor: const Color(0xFF2563EB),
-                      label: Text('Сжатие Rc', style: TextStyle(fontSize: 11, color: kind == PressTestKind.compression ? Colors.white : const Color(0xFF334155))),
-                      onSelected: (_) => setLocal(() => kind = PressTestKind.compression),
-                    ),
-                    ChoiceChip(
-                      visualDensity: VisualDensity.compact,
-                      selected: kind == PressTestKind.tension,
-                      selectedColor: const Color(0xFF059669),
-                      label: Text('Растяжение σр', style: TextStyle(fontSize: 11, color: kind == PressTestKind.tension ? Colors.white : const Color(0xFF334155))),
-                      onSelected: (_) => setLocal(() => kind = PressTestKind.tension),
-                    ),
+                    for (final r in TestRouteType.values)
+                      FilterChip(
+                        visualDensity: VisualDensity.compact,
+                        selected: selectedRoutes.contains(r),
+                        selectedColor: const Color(0xFFEFF6FF),
+                        checkmarkColor: const Color(0xFF2563EB),
+                        label: Text(
+                          _routeShortTitle(r),
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: selectedRoutes.contains(r) ? FontWeight.bold : FontWeight.normal,
+                            color: selectedRoutes.contains(r) ? const Color(0xFF1D4ED8) : const Color(0xFF475569),
+                          ),
+                        ),
+                        onSelected: (val) {
+                          setLocal(() {
+                            if (val) {
+                              selectedRoutes.add(r);
+                            } else {
+                              selectedRoutes.remove(r);
+                            }
+                          });
+                        },
+                      ),
                   ],
                 ),
-                const SizedBox(height: 6),
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  value: createPairedTension,
-                  title: const Text(
-                    'Добавить пару на другой метод (сжатие + растяжение)',
-                    style: TextStyle(fontSize: 11),
+                if (selectedRoutes.contains(TestRouteType.press)) ...[
+                  const SizedBox(height: 8),
+                  const Text('Метод пресса:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      for (final k in PressTestKind.values)
+                        ChoiceChip(
+                          visualDensity: VisualDensity.compact,
+                          selected: kind == k,
+                          selectedColor: const Color(0xFF2563EB),
+                          label: Text(
+                            _pressKindLabel(k),
+                            style: TextStyle(fontSize: 11, color: kind == k ? Colors.white : const Color(0xFF334155)),
+                          ),
+                          onSelected: (_) => setLocal(() {
+                            kind = k;
+                            if (pairedKind == kind) {
+                              pairedKind = PressTestKind.values.firstWhere((item) => item != kind);
+                            }
+                          }),
+                        ),
+                    ],
                   ),
-                  onChanged: (v) => setLocal(() => createPairedTension = v ?? false),
-                ),
+                  const SizedBox(height: 6),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    value: createPairedPress,
+                    title: const Text(
+                      'Добавить вторую серию на другой метод пресса',
+                      style: TextStyle(fontSize: 11),
+                    ),
+                    onChanged: (v) => setLocal(() => createPairedPress = v ?? false),
+                  ),
+                  if (createPairedPress)
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        for (final k in PressTestKind.values.where((item) => item != kind))
+                          ChoiceChip(
+                            visualDensity: VisualDensity.compact,
+                            selected: pairedKind == k,
+                            selectedColor: const Color(0xFF059669),
+                            label: Text(
+                              _pressKindLabel(k),
+                              style: TextStyle(fontSize: 11, color: pairedKind == k ? Colors.white : const Color(0xFF334155)),
+                            ),
+                            onSelected: (_) => setLocal(() => pairedKind = k),
+                          ),
+                      ],
+                    ),
+                ],
               ],
             ),
           ),
@@ -1059,11 +1177,11 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                 final startNo = int.tryParse(startIdxCtrl.text.trim()) ?? 1;
                 final perProbe = (int.tryParse(samplesCtrl.text.trim()) ?? 6).clamp(1, 100);
                 final prefix = prefixCtrl.text.trim().isNotEmpty ? prefixCtrl.text.trim() : 'Проба';
-                final pairedKind = kind == PressTestKind.compression ? PressTestKind.tension : PressTestKind.compression;
 
                 _mutateAndAutoSave(() {
                   if (_project.probes.length == 1 &&
                       _project.probes.first.code == 'Проба 1' &&
+                      _project.probes.first.routes.isEmpty &&
                       _project.probes.first.samples.every((s) => s.massBeforeG == null && s.loadKn == null)) {
                     _project.probes.clear();
                   }
@@ -1077,18 +1195,18 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                         condition: cond,
                         plannedCount: perProbe,
                         defaultPressKind: kind,
-                        routes: <TestRouteType>{},
+                        routes: Set<TestRouteType>.from(selectedRoutes),
                       ),
                     );
-                    if (createPairedTension) {
+                    if (selectedRoutes.contains(TestRouteType.press) && createPairedPress) {
                       _project.probes.add(
                         ProbeGroup(
                           id: 'p_${tsBase}_${i}_b',
-                          code: '$prefix $no (раст.)',
+                          code: '$prefix $no (${_pressKindLabel(pairedKind)})',
                           condition: cond,
                           plannedCount: perProbe,
                           defaultPressKind: pairedKind,
-                          routes: <TestRouteType>{},
+                          routes: Set<TestRouteType>.from(selectedRoutes),
                         ),
                       );
                     }
