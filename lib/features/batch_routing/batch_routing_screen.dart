@@ -104,6 +104,7 @@ class DeviceOperatorService {
 
 class RoutedSample {
   String sampleNo;
+  String condition; // 'n', 'w', 'd'
   String recordedAt;
 
   // 1. Взвешивание и влажность (целиком без бюксов: масса до и масса после)
@@ -131,6 +132,7 @@ class RoutedSample {
 
   RoutedSample({
     this.sampleNo = '1',
+    this.condition = 'n',
     String? recordedAt,
     this.massBeforeG,
     this.massAfterG,
@@ -153,34 +155,29 @@ class RoutedSample {
     recordedAt = formatDateTimeNow();
   }
 
-  /// Влажность W, %: (m_до - m_после) / m_после * 100
   double? get moisturePercent {
     if (massBeforeG == null || massAfterG == null) return null;
     if (massAfterG! <= 0.001 || massBeforeG! < massAfterG!) return null;
     return ((massBeforeG! - massAfterG!) / massAfterG!) * 100.0;
   }
 
-  /// Площадь торца цилиндра по d, см2
   double? get cylinderAreaCm2 {
     if (diameterMm == null || diameterMm! <= 0) return null;
     final dCm = diameterMm! / 10.0;
     return (math.pi * dCm * dCm) / 4.0;
   }
 
-  /// Эффективная площадь для расчёта на прессе: если задана площадь раскола — берём её, иначе по d
   double? get effectivePressAreaCm2 {
     if (splitAreaCm2 != null && splitAreaCm2! > 0) return splitAreaCm2;
     return cylinderAreaCm2;
   }
 
-  /// Объем цилиндра по размерам d и h, см3
   double? get geomVolumeCm3 {
     final a = cylinderAreaCm2;
     if (a == null || heightMm == null || heightMm! <= 0) return null;
     return a * (heightMm! / 10.0);
   }
 
-  /// Обычная (геометрическая) плотность: масса / объем цилиндра, г/см3
   double? get geomDensityGcm3 {
     final vol = geomVolumeCm3;
     final m = massAfterG ?? sampleMassG ?? massBeforeG;
@@ -188,7 +185,6 @@ class RoutedSample {
     return m / vol;
   }
 
-  /// Плотность методом вытесненной воды: m_образца / ((m_образца - m_в_воде) / rho_воды), г/см3
   double? get waterDensityCalcGcm3 {
     if (sampleMassG == null || inWaterMassG == null) return null;
     final displaced = sampleMassG! - inWaterMassG!;
@@ -197,7 +193,6 @@ class RoutedSample {
     return sampleMassG! / volCm3;
   }
 
-  /// Показатель / прочность при испытании на прессе, МПа
   double? get pressStrengthMpa {
     if (loadKn == null || loadKn! <= 0) return null;
     switch (pressKind) {
@@ -221,13 +216,11 @@ class RoutedSample {
     }
   }
 
-  /// Скорость продольной волны Vp, м/с
   double? get vpMs {
     if (heightMm == null || heightMm! <= 0 || tpUs == null || tpUs! <= 0) return null;
     return (heightMm! / tpUs!) * 1000.0;
   }
 
-  /// Протодьяконов: l / n (мм/уд.)
   double? get protoHeightPerDropMm {
     if (dustHeightMm == null || dustHeightMm! <= 0 || dropsN == null || dropsN! <= 0) return null;
     return dustHeightMm! / dropsN!;
@@ -248,6 +241,7 @@ class RoutedSample {
 
   Map<String, dynamic> toJson() => {
         'sampleNo': sampleNo,
+        'condition': condition,
         'recordedAt': recordedAt,
         'massBeforeG': massBeforeG,
         'massAfterG': massAfterG,
@@ -274,6 +268,7 @@ class RoutedSample {
     );
     return RoutedSample(
       sampleNo: json['sampleNo'] as String? ?? '1',
+      condition: json['condition'] as String? ?? 'n',
       recordedAt: json['recordedAt'] as String?,
       massBeforeG: (json['massBeforeG'] as num?)?.toDouble(),
       massAfterG: (json['massAfterG'] as num?)?.toDouble(),
@@ -297,6 +292,7 @@ class RoutedSample {
 class ProbeGroup {
   String id;
   String code;
+  String condition; // 'n', 'w', 'd'
   int plannedCount;
   PressTestKind defaultPressKind;
   Set<TestRouteType> routes;
@@ -305,6 +301,7 @@ class ProbeGroup {
   ProbeGroup({
     required this.id,
     this.code = '',
+    this.condition = 'n',
     this.plannedCount = 6,
     this.defaultPressKind = PressTestKind.compression,
     Set<TestRouteType>? routes,
@@ -318,7 +315,11 @@ class ProbeGroup {
         samples = samples ??
             List.generate(
               plannedCount > 0 ? plannedCount : 1,
-              (i) => RoutedSample(sampleNo: '${i + 1}', pressKind: defaultPressKind),
+              (i) => RoutedSample(
+                sampleNo: '${i + 1}',
+                condition: condition,
+                pressKind: defaultPressKind,
+              ),
             );
 
   void syncSampleCount(int count) {
@@ -326,10 +327,23 @@ class ProbeGroup {
     plannedCount = target;
     if (samples.length < target) {
       for (int i = samples.length; i < target; i++) {
-        samples.add(RoutedSample(sampleNo: '${i + 1}', pressKind: defaultPressKind));
+        samples.add(
+          RoutedSample(
+            sampleNo: '${i + 1}',
+            condition: condition,
+            pressKind: defaultPressKind,
+          ),
+        );
       }
     } else if (samples.length > target) {
       samples.removeRange(target, samples.length);
+    }
+  }
+
+  void applyConditionToAll(String cond) {
+    condition = cond;
+    for (final s in samples) {
+      s.condition = cond;
     }
   }
 
@@ -340,9 +354,34 @@ class ProbeGroup {
     }
   }
 
+  ProbeGroup cloneWith({
+    required String newId,
+    required String newCode,
+    PressTestKind? overridePressKind,
+  }) {
+    final kind = overridePressKind ?? defaultPressKind;
+    return ProbeGroup(
+      id: newId,
+      code: newCode,
+      condition: condition,
+      plannedCount: plannedCount,
+      defaultPressKind: kind,
+      routes: Set<TestRouteType>.from(routes),
+      samples: List.generate(
+        plannedCount > 0 ? plannedCount : 1,
+        (i) => RoutedSample(
+          sampleNo: '${i + 1}',
+          condition: condition,
+          pressKind: kind,
+        ),
+      ),
+    );
+  }
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'code': code,
+        'condition': condition,
         'plannedCount': plannedCount,
         'defaultPressKind': defaultPressKind.name,
         'routes': routes.map((e) => e.name).toList(),
@@ -357,6 +396,7 @@ class ProbeGroup {
       parsedRoutes.add(TestRouteType.waterDensity);
     }
     final count = (json['plannedCount'] as num?)?.toInt() ?? 6;
+    final cond = json['condition'] as String? ?? 'n';
     final kindStr = json['defaultPressKind'] as String?;
     final parsedKind = PressTestKind.values.firstWhere(
       (k) => k.name == kindStr,
@@ -365,6 +405,7 @@ class ProbeGroup {
     return ProbeGroup(
       id: json['id'] as String? ?? UniqueKey().toString(),
       code: json['code'] as String? ?? '',
+      condition: cond,
       plannedCount: count,
       defaultPressKind: parsedKind,
       routes: parsedRoutes.isNotEmpty
@@ -373,7 +414,10 @@ class ProbeGroup {
       samples: (json['samples'] as List<dynamic>?)
               ?.map((e) => RoutedSample.fromJson(e as Map<String, dynamic>))
               .toList() ??
-          List.generate(count, (i) => RoutedSample(sampleNo: '${i + 1}', pressKind: parsedKind)),
+          List.generate(
+            count,
+            (i) => RoutedSample(sampleNo: '${i + 1}', condition: cond, pressKind: parsedKind),
+          ),
     );
   }
 }
@@ -501,6 +545,7 @@ class BatchRoutingStorage {
     sb.write(
       'Проба;'
       'Образец;'
+      'Сост. (n/w/d);'
       'm до, г;'
       'm после, г;'
       'Влажность W, %;'
@@ -526,6 +571,7 @@ class BatchRoutingStorage {
         sb.write(
           '$pName;'
           '${s.sampleNo};'
+          '${s.condition};'
           '${_fmtNum(s.massBeforeG, 2)};'
           '${_fmtNum(s.massAfterG, 2)};'
           '${_fmtNum(s.moisturePercent, 2)};'
@@ -815,6 +861,199 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     });
   }
 
+  void _duplicateProbe(int index) {
+    final source = _project.probes[index];
+    final nextNum = _project.probes.length + 1;
+    final baseCode = source.code.isNotEmpty ? source.code : 'Проба';
+    setState(() {
+      _project.probes.insert(
+        index + 1,
+        source.cloneWith(
+          newId: 'p_${DateTime.now().microsecondsSinceEpoch}',
+          newCode: '$baseCode ($nextNum)',
+        ),
+      );
+    });
+  }
+
+  Future<void> _openBatchGeneratorDialog() async {
+    final prefixCtrl = TextEditingController(text: 'Проба');
+    final countCtrl = TextEditingController(text: '44');
+    final startIdxCtrl = TextEditingController(text: '1');
+    final samplesCtrl = TextEditingController(text: '6');
+    String cond = 'n';
+    PressTestKind kind = PressTestKind.compression;
+    bool createPairedTension = true;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: const Text(
+            'Серийное добавление проб',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: prefixCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Префикс шифра',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: startIdxCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Старт №',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: TextField(
+                        controller: countCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Кол-во проб',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: TextField(
+                        controller: samplesCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Обр. в пробе',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                const Text('Состояние (n / w / d):', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    for (final c in ['n', 'w', 'd']) ...[
+                      ChoiceChip(
+                        visualDensity: VisualDensity.compact,
+                        selected: cond == c,
+                        selectedColor: const Color(0xFF2563EB),
+                        label: Text(c, style: TextStyle(fontSize: 11, color: cond == c ? Colors.white : const Color(0xFF334155))),
+                        onSelected: (_) => setLocal(() => cond = c),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 8),
+                const Text('Основной метод пресса:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      selected: kind == PressTestKind.compression,
+                      selectedColor: const Color(0xFF2563EB),
+                      label: Text('Сжатие Rc', style: TextStyle(fontSize: 11, color: kind == PressTestKind.compression ? Colors.white : const Color(0xFF334155))),
+                      onSelected: (_) => setLocal(() => kind = PressTestKind.compression),
+                    ),
+                    ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      selected: kind == PressTestKind.tension,
+                      selectedColor: const Color(0xFF059669),
+                      label: Text('Растяжение σр', style: TextStyle(fontSize: 11, color: kind == PressTestKind.tension ? Colors.white : const Color(0xFF334155))),
+                      onSelected: (_) => setLocal(() => kind = PressTestKind.tension),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  value: createPairedTension,
+                  title: const Text(
+                    'Добавить пару на другой метод (сжатие + растяжение)',
+                    style: TextStyle(fontSize: 11),
+                  ),
+                  onChanged: (v) => setLocal(() => createPairedTension = v ?? false),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+              onPressed: () {
+                final count = (int.tryParse(countCtrl.text.trim()) ?? 1).clamp(1, 200);
+                final startNo = int.tryParse(startIdxCtrl.text.trim()) ?? 1;
+                final perProbe = (int.tryParse(samplesCtrl.text.trim()) ?? 6).clamp(1, 100);
+                final prefix = prefixCtrl.text.trim().isNotEmpty ? prefixCtrl.text.trim() : 'Проба';
+                final pairedKind = kind == PressTestKind.compression ? PressTestKind.tension : PressTestKind.compression;
+
+                setState(() {
+                  if (_project.probes.length == 1 &&
+                      _project.probes.first.code == 'Проба 1' &&
+                      _project.probes.first.samples.every((s) => s.massBeforeG == null && s.loadKn == null)) {
+                    _project.probes.clear();
+                  }
+                  final tsBase = DateTime.now().microsecondsSinceEpoch;
+                  for (int i = 0; i < count; i++) {
+                    final no = startNo + i;
+                    _project.probes.add(
+                      ProbeGroup(
+                        id: 'p_${tsBase}_${i}_a',
+                        code: '$prefix $no',
+                        condition: cond,
+                        plannedCount: perProbe,
+                        defaultPressKind: kind,
+                      ),
+                    );
+                    if (createPairedTension) {
+                      _project.probes.add(
+                        ProbeGroup(
+                          id: 'p_${tsBase}_${i}_b',
+                          code: '$prefix $no (раст.)',
+                          condition: cond,
+                          plannedCount: perProbe,
+                          defaultPressKind: pairedKind,
+                        ),
+                      );
+                    }
+                  }
+                });
+                Navigator.pop(ctx);
+              },
+              child: const Text('Создать'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _pickPhotoAreasForProbe(ProbeGroup probe) async {
     final picker = ImagePicker();
     final source = await showModalBottomSheet<ImageSource>(
@@ -1013,10 +1252,28 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
       children: [
         for (int i = 0; i < _project.probes.length; i++) _buildProbeCard(i),
         const SizedBox(height: 6),
-        OutlinedButton.icon(
-          onPressed: _addProbe,
-          icon: const Icon(Icons.add_circle_outline, size: 18),
-          label: const Text('Добавить пробу'),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: _addProbe,
+                icon: const Icon(Icons.add_circle_outline, size: 17),
+                label: const Text('Добавить пробу', style: TextStyle(fontSize: 12)),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF2563EB),
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: _openBatchGeneratorDialog,
+                icon: const Icon(Icons.copy_all, size: 17),
+                label: const Text('Серия проб', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+              ),
+            ),
+          ],
         ),
       ],
     );
@@ -1029,36 +1286,38 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
       margin: const EdgeInsets.only(bottom: 8),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       child: Padding(
-        padding: const EdgeInsets.all(10),
+        padding: const EdgeInsets.all(8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
                 SizedBox(
-                  width: 24,
+                  width: 22,
                   child: Text(
                     '${index + 1}',
-                    style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF2563EB)),
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Color(0xFF2563EB)),
                   ),
                 ),
                 Expanded(
-                  flex: 3,
                   child: TextFormField(
-                    key: ValueKey('probe_code_${probe.id}'),
+                    key: ValueKey('probe_code_${probe.id}_${probe.code}'),
                     initialValue: probe.code,
                     decoration: const InputDecoration(
                       hintText: 'Шифр пробы',
                       border: OutlineInputBorder(),
                       isDense: true,
-                      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      contentPadding: EdgeInsets.symmetric(horizontal: 7, vertical: 6),
                     ),
                     onChanged: (v) => probe.code = v.trim(),
                   ),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 4),
+                // Компактный выбор состояния n / w / d прямо в строке шифра
+                _condMiniSelector(probe),
+                const SizedBox(width: 4),
                 SizedBox(
-                  width: 74,
+                  width: 54,
                   child: TextFormField(
                     key: ValueKey('probe_cnt_${probe.id}_${probe.plannedCount}'),
                     initialValue: probe.plannedCount.toString(),
@@ -1067,7 +1326,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                       labelText: 'Обр.',
                       border: OutlineInputBorder(),
                       isDense: true,
-                      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 6),
                     ),
                     onChanged: (v) {
                       final n = int.tryParse(v.trim());
@@ -1077,14 +1336,24 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                     },
                   ),
                 ),
+                InkWell(
+                  onTap: () => _duplicateProbe(index),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 4),
+                    child: Icon(Icons.control_point_duplicate, size: 18, color: Color(0xFF2563EB)),
+                  ),
+                ),
                 if (_project.probes.length > 1)
-                  IconButton(
-                    icon: const Icon(Icons.close, size: 18, color: Color(0xFF94A3B8)),
-                    onPressed: () => setState(() => _project.probes.removeAt(index)),
+                  InkWell(
+                    onTap: () => setState(() => _project.probes.removeAt(index)),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 2),
+                      child: Icon(Icons.close, size: 17, color: Color(0xFF94A3B8)),
+                    ),
                   ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             Wrap(
               spacing: 6,
               runSpacing: 4,
@@ -1114,6 +1383,39 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             ],
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _condMiniSelector(ProbeGroup probe) {
+    return Container(
+      decoration: BoxDecoration(
+        border: Border.all(color: const Color(0xFFCBD5E1)),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final c in ['n', 'w', 'd'])
+            InkWell(
+              onTap: () => setState(() => probe.applyConditionToAll(c)),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
+                decoration: BoxDecoration(
+                  color: probe.condition == c ? const Color(0xFF2563EB) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(5),
+                ),
+                child: Text(
+                  c,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: probe.condition == c ? Colors.white : const Color(0xFF475569),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -1182,7 +1484,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Text(
-              '${probe.code.isNotEmpty ? probe.code : "Проба"} (${probe.samples.length} обр.)',
+              '${probe.code.isNotEmpty ? probe.code : "Проба"} [${probe.condition}] (${probe.samples.length} обр.)',
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
             ),
           ),
@@ -1270,7 +1572,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Text(
-              '${probe.code.isNotEmpty ? probe.code : "Проба"} (${probe.samples.length} обр.)',
+              '${probe.code.isNotEmpty ? probe.code : "Проба"} [${probe.condition}] (${probe.samples.length} обр.)',
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
             ),
           ),
@@ -1355,7 +1657,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Text(
-              '${probe.code.isNotEmpty ? probe.code : "Проба"} (${probe.samples.length} обр.)',
+              '${probe.code.isNotEmpty ? probe.code : "Проба"} [${probe.condition}] (${probe.samples.length} обр.)',
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
             ),
           ),
@@ -1456,7 +1758,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
               children: [
                 Expanded(
                   child: Text(
-                    probe.code.isNotEmpty ? probe.code : 'Проба',
+                    '${probe.code.isNotEmpty ? probe.code : "Проба"} [${probe.condition}]',
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
                   ),
                 ),
@@ -1686,6 +1988,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
         rowsData.add([
           pLabel,
           s.sampleNo,
+          s.condition,
           s.massBeforeG?.toStringAsFixed(2) ?? '—',
           s.massAfterG?.toStringAsFixed(2) ?? '—',
           s.moisturePercent?.toStringAsFixed(2) ?? '—',
@@ -1721,6 +2024,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                     columns: const [
                       DataColumn(label: Text('Проба', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('Обр.', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                      DataColumn(label: Text('Сост.', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('m до', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('m посл.', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('W, %', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
