@@ -26,6 +26,30 @@ jobs:
       - name: Generate Windows project structure if missing
         run: flutter create . --project-name rockarea --org com.rockarea --platforms windows
 
+      - name: Configure Gradle Maven mirrors
+        shell: bash
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/mirrors.gradle <<'GROOVY'
+          settingsEvaluated { settings ->
+            settings.pluginManagement {
+              repositories {
+                maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
+                google()
+                mavenCentral()
+                gradlePluginPortal()
+              }
+            }
+            settings.dependencyResolutionManagement {
+              repositories {
+                maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
+                google()
+                mavenCentral()
+              }
+            }
+          }
+          GROOVY
+
       - name: Install dependencies
         run: flutter pub get
 
