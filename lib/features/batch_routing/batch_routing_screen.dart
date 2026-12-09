@@ -708,7 +708,7 @@ class BatchRoutingStorage {
     final decoded = jsonDecode(raw);
     final nowDate = formatDateTimeNow();
     final stamp = DateTime.now().microsecondsSinceEpoch;
-    final rawProjects = >[];
+    final rawProjects = <Map<String, dynamic>>[];
 
     if (decoded is Map<String, dynamic>) {
       if (decoded['projects'] is List) {
