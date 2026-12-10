@@ -2091,11 +2091,12 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
               tooltip: _headerCollapsed ? 'Развернуть шапку' : 'Свернуть шапку',
               onPressed: () => setState(() => _headerCollapsed = !_headerCollapsed),
             ),
-            IconButton(
-              icon: const Icon(Icons.photo_library_outlined, color: Color(0xFF7C3AED)),
-              tooltip: 'Фото (выгрузить)',
-              onPressed: _exportPhotos,
-            ),
+            if (!Platform.isWindows && !Platform.isLinux && !Platform.isMacOS)
+              IconButton(
+                icon: const Icon(Icons.photo_library_outlined, color: Color(0xFF7C3AED)),
+                tooltip: 'Фото (выгрузить)',
+                onPressed: _exportPhotos,
+              ),
             IconButton(
               icon: const Icon(Icons.file_download_outlined, color: Color(0xFF2563EB)),
               tooltip: 'Экспорт',
@@ -3273,7 +3274,10 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
+  bool get _photoFeatureEnabled => !Platform.isWindows && !Platform.isLinux && !Platform.isMacOS; // временно отключено для desktop
+
   Widget _photoIconButton({required bool hasPhoto, required VoidCallback onTake, required VoidCallback onView}) {
+    if (!_photoFeatureEnabled) return const SizedBox.shrink();
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
