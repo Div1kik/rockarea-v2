@@ -585,7 +585,7 @@ class BatchRoutingStorage {
   }) {
     final selected = sections ?? BatchExportSection.values.toSet();
     final selectedPressKinds = pressKinds ?? PressTestKind.values.toSet();
-    final onlyPress = selected.length == 1 && selected.contains(BatchExportSection.press);
+    final pressFilterActive = selected.contains(BatchExportSection.press) && selectedPressKinds.length < PressTestKind.values.length;
     final sb = StringBuffer();
     final headers = <String>['Партия', 'Порода', 'Шифр пробы', 'Образец', 'Сост. (n/w/d)'];
     if (selected.contains(BatchExportSection.moisture)) {
@@ -618,7 +618,7 @@ class BatchRoutingStorage {
         final probeCode = (probe.code.isNotEmpty ? probe.code : '-').replaceAll(';', ',');
         for (final s in probe.samples) {
           final pressMatches = selectedPressKinds.contains(s.pressKind);
-          if (onlyPress && !pressMatches) continue;
+          if (pressFilterActive && !pressMatches) continue;
           final row = <String>[batchLabel, lithoLabel, probeCode, s.sampleNo, s.condition];
           if (selected.contains(BatchExportSection.moisture)) {
             row.addAll([_fmtNum(s.massBeforeG, 2), _fmtNum(s.massAfterG, 2), _fmtNum(s.moisturePercent, 2)]);
@@ -1047,8 +1047,11 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                   onChanged: (v) {
                     setLocal(() {
                       allSections = v ?? false;
-                      sections..clear()..addAll(allSections ? BatchExportSection.values : <BatchExportSection>{});
-                      pressKinds..clear()..addAll(allSections ? PressTestKind.values : <PressTestKind>{});
+                      if (allSections) {
+                        sections..clear()..addAll(BatchExportSection.values);
+                        pressKinds..clear()..addAll(PressTestKind.values);
+                      }
+                      // если сняли "общую" — оставляем текущий выбор, чтобы можно было просто убрать лишнее
                     });
                   },
                 ),
@@ -1083,7 +1086,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                       ),
                   ]),
                   const SizedBox(height: 4),
-                  const Text('Чтобы выгрузить только растяжение строками, выберите только модуль "Пресс" и отметьте только "Растяжение".', style: TextStyle(fontSize: 10, color: Color(0xFF64748B))),
+                  const Text('Если выбрать не все типы пресса, в выгрузку попадут только строки с отмеченными типами.', style: TextStyle(fontSize: 10, color: Color(0xFF64748B))),
                 ],
               ]),
             ),
@@ -1621,9 +1624,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     final samplesCtrl = TextEditingController(text: '6');
     final selectedConds = <String>{'n'};
     final selectedRoutes = <TestRouteType>{};
-    PressTestKind kind = PressTestKind.compression;
-    bool createPairedPress = false;
-    PressTestKind pairedKind = PressTestKind.tension;
+    final selectedPressKinds = <PressTestKind>{PressTestKind.compression};
 
     await showDialog<void>(
       context: context,
@@ -1754,59 +1755,38 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                 ),
                 if (selectedRoutes.contains(TestRouteType.press)) ...[
                   const SizedBox(height: 8),
-                  const Text('Метод пресса:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  const Text('Типы пресса (можно несколько):', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 4),
                   Wrap(
                     spacing: 6,
                     runSpacing: 4,
                     children: [
                       for (final k in PressTestKind.values)
-                        ChoiceChip(
+                        FilterChip(
                           visualDensity: VisualDensity.compact,
-                          selected: kind == k,
-                          selectedColor: const Color(0xFF2563EB),
+                          selected: selectedPressKinds.contains(k),
+                          selectedColor: const Color(0xFFEFF6FF),
+                          checkmarkColor: const Color(0xFF2563EB),
                           label: Text(
                             _pressKindLabel(k),
-                            style: TextStyle(fontSize: 11, color: kind == k ? Colors.white : const Color(0xFF334155)),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: selectedPressKinds.contains(k) ? FontWeight.bold : FontWeight.normal,
+                              color: selectedPressKinds.contains(k) ? const Color(0xFF1D4ED8) : const Color(0xFF334155),
+                            ),
                           ),
-                          onSelected: (_) => setLocal(() {
-                            kind = k;
-                            if (pairedKind == kind) {
-                              pairedKind = PressTestKind.values.firstWhere((item) => item != kind);
+                          onSelected: (v) => setLocal(() {
+                            if (v) {
+                              selectedPressKinds.add(k);
+                            } else if (selectedPressKinds.length > 1) {
+                              selectedPressKinds.remove(k);
                             }
                           }),
                         ),
                     ],
                   ),
-                  const SizedBox(height: 6),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    value: createPairedPress,
-                    title: const Text(
-                      'Добавить вторую серию на другой метод пресса',
-                      style: TextStyle(fontSize: 11),
-                    ),
-                    onChanged: (v) => setLocal(() => createPairedPress = v ?? false),
-                  ),
-                  if (createPairedPress)
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: [
-                        for (final k in PressTestKind.values.where((item) => item != kind))
-                          ChoiceChip(
-                            visualDensity: VisualDensity.compact,
-                            selected: pairedKind == k,
-                            selectedColor: const Color(0xFF059669),
-                            label: Text(
-                              _pressKindLabel(k),
-                              style: TextStyle(fontSize: 11, color: pairedKind == k ? Colors.white : const Color(0xFF334155)),
-                            ),
-                            onSelected: (_) => setLocal(() => pairedKind = k),
-                          ),
-                      ],
-                    ),
+                  const SizedBox(height: 4),
+                  const Text('Для каждого выбранного типа пресса будет создана отдельная серия (по каждому состоянию).', style: TextStyle(fontSize: 10, color: Color(0xFF64748B))),
                 ],
               ],
             ),
@@ -1829,27 +1809,35 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                     _project.probes.clear();
                   }
                   final tsBase = DateTime.now().microsecondsSinceEpoch;
+                  final pressKindsToCreate = (selectedRoutes.contains(TestRouteType.press) && selectedPressKinds.isNotEmpty)
+                      ? PressTestKind.values.where((k) => selectedPressKinds.contains(k)).toList()
+                      : <PressTestKind>[PressTestKind.compression];
                   for (int i = 0; i < count; i++) {
                     final no = startNo + i;
                     for (final cond in ['n', 'w', 'd'].where((c) => selectedConds.contains(c))) {
-                      _project.probes.add(
-                        ProbeGroup(
-                          id: 'p_${tsBase}_${cond}_${i}_a',
-                          code: '$prefix $no',
-                          condition: cond,
-                          plannedCount: perProbe,
-                          defaultPressKind: kind,
-                          routes: Set<TestRouteType>.from(selectedRoutes),
-                        ),
-                      );
-                      if (selectedRoutes.contains(TestRouteType.press) && createPairedPress) {
+                      if (selectedRoutes.contains(TestRouteType.press)) {
+                        for (int kIdx = 0; kIdx < pressKindsToCreate.length; kIdx++) {
+                          final pk = pressKindsToCreate[kIdx];
+                          final suffix = String.fromCharCode(97 + kIdx); // a,b,c,d...
+                          _project.probes.add(
+                            ProbeGroup(
+                              id: 'p_${tsBase}_${cond}_${i}_$suffix',
+                              code: pressKindsToCreate.length > 1 ? '$prefix $no (${_pressKindLabel(pk)})' : '$prefix $no',
+                              condition: cond,
+                              plannedCount: perProbe,
+                              defaultPressKind: pk,
+                              routes: Set<TestRouteType>.from(selectedRoutes),
+                            ),
+                          );
+                        }
+                      } else {
                         _project.probes.add(
                           ProbeGroup(
-                            id: 'p_${tsBase}_${cond}_${i}_b',
-                            code: '$prefix $no (${_pressKindLabel(pairedKind)})',
+                            id: 'p_${tsBase}_${cond}_${i}_a',
+                            code: '$prefix $no',
                             condition: cond,
                             plannedCount: perProbe,
-                            defaultPressKind: pairedKind,
+                            defaultPressKind: PressTestKind.compression,
                             routes: Set<TestRouteType>.from(selectedRoutes),
                           ),
                         );
@@ -3211,8 +3199,11 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                   onChanged: (v) {
                     setLocal(() {
                       allSections = v ?? false;
-                      sections..clear()..addAll(allSections ? BatchExportSection.values : <BatchExportSection>{});
-                      pressKinds..clear()..addAll(allSections ? PressTestKind.values : <PressTestKind>{});
+                      if (allSections) {
+                        sections..clear()..addAll(BatchExportSection.values);
+                        pressKinds..clear()..addAll(PressTestKind.values);
+                      }
+                      // если сняли "общую" — оставляем текущий выбор, чтобы можно было просто убрать лишнее
                     });
                   },
                 ),
@@ -3247,7 +3238,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                       ),
                   ]),
                   const SizedBox(height: 4),
-                  const Text('Чтобы выгрузить только растяжение строками, выберите только модуль "Пресс" и отметьте только "Растяжение".', style: TextStyle(fontSize: 10, color: Color(0xFF64748B))),
+                  const Text('Если выбрать не все типы пресса, в выгрузку попадут только строки с отмеченными типами.', style: TextStyle(fontSize: 10, color: Color(0xFF64748B))),
                 ],
               ]),
             ),
