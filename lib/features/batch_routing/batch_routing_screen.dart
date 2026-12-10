@@ -150,6 +150,7 @@ class RoutedSample {
   double? tsUs;
   double? dustHeightMm;
   int? dropsN;
+  String? photoPath;
 
   RoutedSample({
     this.sampleNo = '1',
@@ -174,6 +175,7 @@ class RoutedSample {
     this.tsUs,
     this.dustHeightMm,
     this.dropsN,
+    this.photoPath,
   }) : recordedAt = recordedAt ?? formatDateTimeNow();
 
   void touchTimestamp() {
@@ -287,6 +289,7 @@ class RoutedSample {
         'tsUs': tsUs,
         'dustHeightMm': dustHeightMm,
         'dropsN': dropsN,
+        'photoPath': photoPath,
       };
 
   factory RoutedSample.fromJson(Map<String, dynamic> json) {
@@ -318,6 +321,7 @@ class RoutedSample {
       tsUs: (json['tsUs'] as num?)?.toDouble(),
       dustHeightMm: (json['dustHeightMm'] as num?)?.toDouble(),
       dropsN: (json['dropsN'] as num?)?.toInt(),
+      photoPath: json['photoPath'] as String?,
     );
   }
 }
@@ -330,6 +334,7 @@ class ProbeGroup {
   PressTestKind defaultPressKind;
   Set<TestRouteType> routes;
   List<RoutedSample> samples;
+  String? photoPath;
 
   ProbeGroup({
     required this.id,
@@ -339,6 +344,7 @@ class ProbeGroup {
     this.defaultPressKind = PressTestKind.compression,
     Set<TestRouteType>? routes,
     List<RoutedSample>? samples,
+    this.photoPath,
   })  : routes = routes ?? <TestRouteType>{},
         samples = samples ??
             List.generate(
@@ -417,6 +423,7 @@ class ProbeGroup {
         'defaultPressKind': defaultPressKind.name,
         'routes': routes.map((e) => e.name).toList(),
         'samples': samples.map((e) => e.toJson()).toList(),
+        'photoPath': photoPath,
       };
 
   factory ProbeGroup.fromJson(Map<String, dynamic> json) {
@@ -440,6 +447,7 @@ class ProbeGroup {
       plannedCount: count,
       defaultPressKind: parsedKind,
       routes: parsedRoutes,
+      photoPath: json['photoPath'] as String?,
       samples: (json['samples'] as List<dynamic>?)
               ?.map((e) => RoutedSample.fromJson(e as Map<String, dynamic>))
               .toList() ??
@@ -1859,6 +1867,138 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
+  String _safePhotoToken(String value) {
+    final cleaned = value.trim().replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').replaceAll(RegExp(r'\s+'), '_');
+    return cleaned.isEmpty ? 'item' : cleaned;
+  }
+
+  Future<Directory> _ensurePhotosDir() async {
+    final base = await getApplicationDocumentsDirectory();
+    final dir = Directory('${base.path}${Platform.pathSeparator}rockarea_photos${Platform.pathSeparator}${_safePhotoToken(_project.displayBatchName)}');
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  String _probePhotoCode(ProbeGroup probe) {
+    final base = probe.code.trim().isNotEmpty ? probe.code.trim() : 'probe_${probe.id}';
+    return base;
+  }
+
+  String _samplePhotoCode(ProbeGroup probe, RoutedSample s) {
+    final probeCode = probe.code.trim().isNotEmpty ? probe.code.trim() : 'probe';
+    final no = s.sampleNo.trim().isNotEmpty ? s.sampleNo.trim() : '1';
+    return '$probeCode-$no';
+  }
+
+  Future<String?> _captureAndStorePhoto(String code) async {
+    final picker = ImagePicker();
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Фото: $code', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+              const SizedBox(height: 10),
+              ListTile(
+                leading: const Icon(Icons.camera_alt_outlined, color: Color(0xFF2563EB)),
+                title: const Text('Сделать фото камерой'),
+                onTap: () => Navigator.pop(ctx, ImageSource.camera),
+              ),
+              ListTile(
+                leading: const Icon(Icons.photo_library_outlined, color: Color(0xFFF97316)),
+                title: const Text('Выбрать из галереи'),
+                onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (source == null || !mounted) return null;
+    final XFile? file = await picker.pickImage(source: source, maxWidth: 2400, maxHeight: 2400, imageQuality: 95);
+    if (file == null || !mounted) return null;
+    final dir = await _ensurePhotosDir();
+    final ext = file.path.toLowerCase().endsWith('.png') ? '.png' : '.jpg';
+    final target = File('${dir.path}${Platform.pathSeparator}${_safePhotoToken(code)}$ext');
+    final saved = await File(file.path).copy(target.path);
+    return saved.path;
+  }
+
+  Future<void> _captureProbePhoto(ProbeGroup probe) async {
+    final code = _probePhotoCode(probe);
+    final path = await _captureAndStorePhoto(code);
+    if (path == null) return;
+    _mutateAndAutoSave(() {
+      probe.photoPath = path;
+    });
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Фото пробы сохранено: $code')));
+  }
+
+  Future<void> _captureSamplePhoto(ProbeGroup probe, RoutedSample s) async {
+    final code = _samplePhotoCode(probe, s);
+    final path = await _captureAndStorePhoto(code);
+    if (path == null) return;
+    _mutateAndAutoSave(() {
+      s.photoPath = path;
+      s.touchTimestamp();
+    });
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Фото образца сохранено: $code')));
+  }
+
+  Future<void> _showPhoto(String path, String title) async {
+    if (!await File(path).exists()) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Файл фото не найден')));
+      return;
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        title: Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+        content: ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: Image.file(File(path), fit: BoxFit.contain),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Закрыть')),
+          TextButton(onPressed: () => Share.shareXFiles([XFile(path)]), child: const Text('Поделиться')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _exportPhotos() async {
+    final files = <XFile>[];
+    for (final probe in _project.probes) {
+      if (probe.photoPath != null && await File(probe.photoPath!).exists()) {
+        files.add(XFile(probe.photoPath!));
+      }
+      for (final s in probe.samples) {
+        if (s.photoPath != null && await File(s.photoPath!).exists()) {
+          files.add(XFile(s.photoPath!));
+        }
+      }
+    }
+    if (files.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Нет сохранённых фото проб/образцов')));
+      return;
+    }
+    await Share.shareXFiles(files, text: 'Фото проб/образцов: ${_project.displayBatchName}');
+  }
+
   Future<void> _pickPhotoAreasForProbe(ProbeGroup probe) async {
     final picker = ImagePicker();
     final source = await showModalBottomSheet<ImageSource>(
@@ -1962,6 +2102,11 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
               ),
               tooltip: _headerCollapsed ? 'Развернуть шапку' : 'Свернуть шапку',
               onPressed: () => setState(() => _headerCollapsed = !_headerCollapsed),
+            ),
+            IconButton(
+              icon: const Icon(Icons.photo_library_outlined, color: Color(0xFF7C3AED)),
+              tooltip: 'Фото (выгрузить)',
+              onPressed: _exportPhotos,
             ),
             IconButton(
               icon: const Icon(Icons.file_download_outlined, color: Color(0xFF2563EB)),
@@ -2590,10 +2735,16 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
                   ),
                 ),
+                _photoIconButton(
+                  hasPhoto: probe.photoPath != null && probe.photoPath!.isNotEmpty,
+                  onTake: () => _captureProbePhoto(probe),
+                  onView: () => _showPhoto(probe.photoPath!, _probePhotoCode(probe)),
+                ),
+                const SizedBox(width: 4),
                 TextButton.icon(
                   onPressed: () => _pickPhotoAreasForProbe(probe),
-                  icon: const Icon(Icons.camera_alt_outlined, size: 15),
-                  label: const Text('Площадь с фото', style: TextStyle(fontSize: 11)),
+                  icon: const Icon(Icons.crop_free, size: 15),
+                  label: const Text('Площадь по фото', style: TextStyle(fontSize: 11)),
                 ),
               ],
             ),
@@ -2655,14 +2806,19 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
         child: Row(
           children: [
             SizedBox(
-              width: 96,
+              width: 84,
               child: Text(
                 '${probe.code.isNotEmpty ? probe.code : "-"} #${s.sampleNo}',
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
               ),
             ),
-            const SizedBox(width: 6),
+            _photoIconButton(
+              hasPhoto: s.photoPath != null && s.photoPath!.isNotEmpty,
+              onTake: () => _captureSamplePhoto(probe, s),
+              onView: () => _showPhoto(s.photoPath!, _samplePhotoCode(probe, s)),
+            ),
+            const SizedBox(width: 4),
             if (isSpheres) ...[
               Expanded(
                 child: TextFormField(
@@ -2727,9 +2883,14 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Row(
           children: [
-            SizedBox(width: 96, child: Text('${probe.code.isNotEmpty ? probe.code : "-"} #${s.sampleNo}', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-            const SizedBox(width: 6),
-            Expanded(child: _smallDoubleField('Угол, град', s.shearAngleDeg, (v) { _mutateAndAutoSave(() { s.shearAngleDeg = v; s.touchTimestamp(); }); })),
+            SizedBox(width: 84, child: Text('${probe.code.isNotEmpty ? probe.code : "-"} #${s.sampleNo}', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+            _photoIconButton(
+              hasPhoto: s.photoPath != null && s.photoPath!.isNotEmpty,
+              onTake: () => _captureSamplePhoto(probe, s),
+              onView: () => _showPhoto(s.photoPath!, _samplePhotoCode(probe, s)),
+            ),
+            const SizedBox(width: 4),
+            Expanded(child: _smallDoubleField('\u0423\u0433\u043e\u043b, \u0433\u0440\u0430\u0434', s.shearAngleDeg, (v) { _mutateAndAutoSave(() { s.shearAngleDeg = v; s.touchTimestamp(); }); })),
             const SizedBox(width: 6),
             Expanded(child: _smallDoubleField('Нагрузка, кН', s.shearLoadKn, (v) { _mutateAndAutoSave(() { s.shearLoadKn = v; s.touchTimestamp(); }); })),
           ],
@@ -2746,9 +2907,14 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Row(
           children: [
-            SizedBox(width: 96, child: Text('${probe.code.isNotEmpty ? probe.code : "-"} #${s.sampleNo}', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-            const SizedBox(width: 6),
-            Expanded(child: _smallDoubleField('Боковая, кН', s.triaxialLateralLoadKn, (v) { _mutateAndAutoSave(() { s.triaxialLateralLoadKn = v; s.touchTimestamp(); }); })),
+            SizedBox(width: 84, child: Text('${probe.code.isNotEmpty ? probe.code : "-"} #${s.sampleNo}', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+            _photoIconButton(
+              hasPhoto: s.photoPath != null && s.photoPath!.isNotEmpty,
+              onTake: () => _captureSamplePhoto(probe, s),
+              onView: () => _showPhoto(s.photoPath!, _samplePhotoCode(probe, s)),
+            ),
+            const SizedBox(width: 4),
+            Expanded(child: _smallDoubleField('\u0411\u043e\u043a\u043e\u0432\u0430\u044f, \u043a\u041d', s.triaxialLateralLoadKn, (v) { _mutateAndAutoSave(() { s.triaxialLateralLoadKn = v; s.touchTimestamp(); }); })),
             const SizedBox(width: 6),
             Expanded(child: _smallDoubleField('Вертикальная, кН', s.triaxialVerticalLoadKn, (v) { _mutateAndAutoSave(() { s.triaxialVerticalLoadKn = v; s.touchTimestamp(); }); })),
           ],
@@ -2767,16 +2933,21 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
         child: Row(
           children: [
             SizedBox(
-              width: 96,
+              width: 84,
               child: Text(
-                '${probe.code.isNotEmpty ? probe.code : "—"} • #${s.sampleNo}',
+                '${probe.code.isNotEmpty ? probe.code : "\u2014"} \u2022 #${s.sampleNo}',
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
               ),
             ),
-            const SizedBox(width: 6),
+            _photoIconButton(
+              hasPhoto: s.photoPath != null && s.photoPath!.isNotEmpty,
+              onTake: () => _captureSamplePhoto(probe, s),
+              onView: () => _showPhoto(s.photoPath!, _samplePhotoCode(probe, s)),
+            ),
+            const SizedBox(width: 4),
             Expanded(
-              child: _smallDoubleField('tp, мкс', s.tpUs, (v) {
+              child: _smallDoubleField('tp, \u043c\u043a\u0441', s.tpUs, (v) {
                 _mutateAndAutoSave(() {
                   s.tpUs = v;
                   s.touchTimestamp();
@@ -2817,16 +2988,21 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
         child: Row(
           children: [
             SizedBox(
-              width: 96,
+              width: 84,
               child: Text(
-                '${probe.code.isNotEmpty ? probe.code : "—"} • #${s.sampleNo}',
+                '${probe.code.isNotEmpty ? probe.code : "\u2014"} \u2022 #${s.sampleNo}',
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
               ),
             ),
-            const SizedBox(width: 6),
+            _photoIconButton(
+              hasPhoto: s.photoPath != null && s.photoPath!.isNotEmpty,
+              onTake: () => _captureSamplePhoto(probe, s),
+              onView: () => _showPhoto(s.photoPath!, _samplePhotoCode(probe, s)),
+            ),
+            const SizedBox(width: 4),
             Expanded(
-              child: _smallDoubleField('l, мм', s.dustHeightMm, (v) {
+              child: _smallDoubleField('l, \u043c\u043c', s.dustHeightMm, (v) {
                 _mutateAndAutoSave(() {
                   s.dustHeightMm = v;
                   s.touchTimestamp();
@@ -3103,6 +3279,31 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
           );
         },
       ),
+    );
+  }
+
+  Widget _photoIconButton({required bool hasPhoto, required VoidCallback onTake, required VoidCallback onView}) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+          tooltip: hasPhoto ? 'Переснять фото' : 'Сделать фото',
+          onPressed: onTake,
+          icon: Icon(hasPhoto ? Icons.photo_camera : Icons.photo_camera_outlined, size: 18, color: hasPhoto ? const Color(0xFF059669) : const Color(0xFF2563EB)),
+        ),
+        if (hasPhoto)
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            tooltip: 'Открыть фото',
+            onPressed: onView,
+            icon: const Icon(Icons.image_outlined, size: 18, color: Color(0xFF475569)),
+          ),
+      ],
     );
   }
 
