@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -445,12 +447,26 @@ class CylinderBatchStorage {
         .replaceAll(RegExp(r'[^\w\dА-Яа-я]'), '_');
     final filename = 'Журнал_цилиндров_$safeTitle.csv';
 
-    File file;
+    final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+    File? file;
     try {
-      final downloadDir = Directory('/storage/emulated/0/Download');
-      file = File('${downloadDir.path}/$filename');
-      await file.writeAsBytes(bytes, flush: true);
+      if (isDesktop) {
+        final savePath = await FilePicker.platform.saveFile(
+          dialogTitle: 'Сохранить журнал цилиндров (CSV)',
+          fileName: filename,
+          type: FileType.custom,
+          allowedExtensions: const ['csv'],
+        );
+        if (savePath == null || savePath.trim().isEmpty) return;
+        file = File(savePath);
+        await file.writeAsBytes(bytes, flush: true);
+      } else {
+        final downloadDir = Directory('/storage/emulated/0/Download');
+        file = File('${downloadDir.path}/$filename');
+        await file.writeAsBytes(bytes, flush: true);
+      }
     } catch (_) {
+      if (isDesktop) return;
       final dir = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
       file = File('${dir.path}/$filename');
       await file.writeAsBytes(bytes, flush: true);
@@ -460,11 +476,23 @@ class CylinderBatchStorage {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: const Color(0xFF059669),
-          content: Text('Ведомость сохранена в Загрузки:\n${file.path}'),
+          content: Text('Файл сохранён:\n${file.path}'),
           action: SnackBarAction(
-            label: 'Отправить',
+            label: isDesktop ? 'Открыть папку' : 'Поделиться',
             textColor: Colors.white,
-            onPressed: () => Share.shareXFiles([XFile(file.path)]),
+            onPressed: () async {
+              if (isDesktop) {
+                if (Platform.isWindows) {
+                  await Process.run('explorer.exe', ['/select,', file!.path]);
+                } else if (Platform.isMacOS) {
+                  await Process.run('open', ['-R', file!.path]);
+                } else if (Platform.isLinux) {
+                  await Process.run('xdg-open', [file!.parent.path]);
+                }
+              } else {
+                await Share.shareXFiles([XFile(file!.path)]);
+              }
+            },
           ),
         ),
       );
@@ -481,12 +509,26 @@ class CylinderBatchStorage {
         .replaceAll(RegExp(r'[^\w\dА-Яа-я]'), '_');
     final filename = 'LIMS_пакет_$safeTitle.json';
 
-    File file;
+    final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+    File? file;
     try {
-      final downloadDir = Directory('/storage/emulated/0/Download');
-      file = File('${downloadDir.path}/$filename');
-      await file.writeAsBytes(bytes, flush: true);
+      if (isDesktop) {
+        final savePath = await FilePicker.platform.saveFile(
+          dialogTitle: 'Сохранить JSON (LIMS)',
+          fileName: filename,
+          type: FileType.custom,
+          allowedExtensions: const ['json'],
+        );
+        if (savePath == null || savePath.trim().isEmpty) return;
+        file = File(savePath);
+        await file.writeAsBytes(bytes, flush: true);
+      } else {
+        final downloadDir = Directory('/storage/emulated/0/Download');
+        file = File('${downloadDir.path}/$filename');
+        await file.writeAsBytes(bytes, flush: true);
+      }
     } catch (_) {
+      if (isDesktop) return;
       final dir = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
       file = File('${dir.path}/$filename');
       await file.writeAsBytes(bytes, flush: true);
@@ -496,11 +538,23 @@ class CylinderBatchStorage {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: const Color(0xFF2563EB),
-          content: Text('JSON-пакет для ПК/LIMS сохранён:\n${file.path}'),
+          content: Text('Файл сохранён:\n${file.path}'),
           action: SnackBarAction(
-            label: 'Отправить',
+            label: isDesktop ? 'Открыть папку' : 'Поделиться',
             textColor: Colors.white,
-            onPressed: () => Share.shareXFiles([XFile(file.path)]),
+            onPressed: () async {
+              if (isDesktop) {
+                if (Platform.isWindows) {
+                  await Process.run('explorer.exe', ['/select,', file!.path]);
+                } else if (Platform.isMacOS) {
+                  await Process.run('open', ['-R', file!.path]);
+                } else if (Platform.isLinux) {
+                  await Process.run('xdg-open', [file!.parent.path]);
+                }
+              } else {
+                await Share.shareXFiles([XFile(file!.path)]);
+              }
+            },
           ),
         ),
       );
