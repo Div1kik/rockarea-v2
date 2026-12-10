@@ -1457,11 +1457,25 @@ class _CalibrationCompareScreenState extends State<CalibrationCompareScreen> {
     final bytes = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(formatted)];
     final filename = 'Калибровка_${_cipherCtrl.text.replaceAll(RegExp(r'[^\w\dА-Яа-я]'), '_')}.csv';
 
-    File file;
+    final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+    File? file;
     try {
-      file = File('/storage/emulated/0/Download/$filename');
-      await file.writeAsBytes(bytes, flush: true);
+      if (isDesktop) {
+        final savePath = await FilePicker.platform.saveFile(
+          dialogTitle: 'Сохранить сравнение методов (CSV)',
+          fileName: filename,
+          type: FileType.custom,
+          allowedExtensions: const ['csv'],
+        );
+        if (savePath == null || savePath.trim().isEmpty) return;
+        file = File(savePath);
+        await file.writeAsBytes(bytes, flush: true);
+      } else {
+        file = File('/storage/emulated/0/Download/$filename');
+        await file.writeAsBytes(bytes, flush: true);
+      }
     } catch (_) {
+      if (isDesktop) return;
       final dir = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
       file = File('${dir.path}/$filename');
       await file.writeAsBytes(bytes, flush: true);
@@ -1471,11 +1485,23 @@ class _CalibrationCompareScreenState extends State<CalibrationCompareScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: const Color(0xFF059669),
-          content: Text('Сравнение сохранено в Загрузки:\n${file.path}'),
+          content: Text('Файл сохранён:\n${file.path}'),
           action: SnackBarAction(
-            label: 'Отправить',
+            label: isDesktop ? 'Открыть папку' : 'Поделиться',
             textColor: Colors.white,
-            onPressed: () => Share.shareXFiles([XFile(file.path)]),
+            onPressed: () async {
+              if (isDesktop) {
+                if (Platform.isWindows) {
+                  await Process.run('explorer.exe', ['/select,', file!.path]);
+                } else if (Platform.isMacOS) {
+                  await Process.run('open', ['-R', file!.path]);
+                } else if (Platform.isLinux) {
+                  await Process.run('xdg-open', [file!.parent.path]);
+                }
+              } else {
+                await Share.shareXFiles([XFile(file!.path)]);
+              }
+            },
           ),
         ),
       );
