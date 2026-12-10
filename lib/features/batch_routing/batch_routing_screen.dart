@@ -1829,9 +1829,9 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                     _project.probes.clear();
                   }
                   final tsBase = DateTime.now().microsecondsSinceEpoch;
-                  for (final cond in ['n', 'w', 'd'].where((c) => selectedConds.contains(c))) {
-                    for (int i = 0; i < count; i++) {
-                      final no = startNo + i;
+                  for (int i = 0; i < count; i++) {
+                    final no = startNo + i;
+                    for (final cond in ['n', 'w', 'd'].where((c) => selectedConds.contains(c))) {
                       _project.probes.add(
                         ProbeGroup(
                           id: 'p_${tsBase}_${cond}_${i}_a',
