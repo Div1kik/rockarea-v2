@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -652,8 +653,39 @@ class BatchRoutingStorage {
     return sb.toString();
   }
 
-  static Future<File> _writeExportFile(String filename, List<int> bytes) async {
+  static bool get _isDesktopPlatform =>
+      !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+
+  static Future<void> _openExportLocation(String path) async {
     try {
+      if (Platform.isWindows) {
+        await Process.run('explorer.exe', ['/select,', path]);
+      } else if (Platform.isMacOS) {
+        await Process.run('open', ['-R', path]);
+      } else if (Platform.isLinux) {
+        await Process.run('xdg-open', [File(path).parent.path]);
+      }
+    } catch (_) {
+      // ignore
+    }
+  }
+
+  static Future<File?> _writeExportFile(String filename, List<int> bytes, {String? dialogTitle}) async {
+    try {
+      if (_isDesktopPlatform) {
+        final ext = filename.contains('.') ? filename.split('.').last : null;
+        final savePath = await FilePicker.platform.saveFile(
+          dialogTitle: dialogTitle ?? 'Сохранить файл',
+          fileName: filename,
+          type: ext != null ? FileType.custom : FileType.any,
+          allowedExtensions: ext != null ? [ext] : null,
+        );
+        if (savePath == null || savePath.trim().isEmpty) return null;
+        final file = File(savePath);
+        await file.writeAsBytes(bytes, flush: true);
+        return file;
+      }
+
       final downloadDir = Directory('/storage/emulated/0/Download');
       if (!await downloadDir.exists()) {
         await downloadDir.create(recursive: true);
@@ -662,6 +694,7 @@ class BatchRoutingStorage {
       await file.writeAsBytes(bytes, flush: true);
       return file;
     } catch (_) {
+      if (_isDesktopPlatform) return null;
       final dir = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
       final file = File('${dir.path}/$filename');
       await file.writeAsBytes(bytes, flush: true);
@@ -687,18 +720,23 @@ class BatchRoutingStorage {
     final baseName = projects.length == 1
         ? '${filePrefix ?? 'Сводка_партии'}_${projects.first.displayBatchName.replaceAll(RegExp(r'[^\w\d\u0400-\u04FF-]'), '_')}'
         : '${filePrefix ?? 'Сводка_партий'}_${projects.length}_${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
-    final file = await _writeExportFile('$baseName.csv', bytes);
+        final file = await _writeExportFile('$baseName.csv', bytes, dialogTitle: 'Сохранить CSV');
+    if (file == null) return;
     if (context.mounted) {
+      final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: const Color(0xFF059669),
           content: Text('CSV сохранён (${projects.length}):\n${file.path}'),
-          action: SnackBarAction(label: 'Поделиться', textColor: Colors.white, onPressed: () => Share.shareXFiles([XFile(file.path)])),
+          action: SnackBarAction(
+            label: isDesktop ? 'Открыть папку' : 'Поделиться',
+            textColor: Colors.white,
+            onPressed: () => isDesktop ? _openExportLocation(file.path) : Share.shareXFiles([XFile(file.path)]),
+          ),
         ),
       );
     }
   }
-
   static Future<void> exportProjectsJson({
     required BuildContext context,
     required List<BatchRoutingProject> projects,
@@ -724,23 +762,24 @@ class BatchRoutingStorage {
     final baseName = projects.length == 1
         ? 'Партия_ПК_${projects.first.displayBatchName.replaceAll(RegExp(r'[^\w\dА-Яа-я]'), '_')}'
         : 'Партии_ПК_${projects.length}_шт_${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
-    final file = await _writeExportFile('$baseName.json', bytes);
+        final file = await _writeExportFile('$baseName.json', bytes, dialogTitle: 'Сохранить JSON');
+    if (file == null) return;
 
     if (context.mounted) {
+      final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: const Color(0xFF2563EB),
-          content: Text('JSON сохранён (${projects.length} партий):\n${file.path}'),
+          content: Text('JSON сохранён (${projects.length}):\n${file.path}'),
           action: SnackBarAction(
-            label: 'Отправить',
+            label: isDesktop ? 'Открыть папку' : 'Поделиться',
             textColor: Colors.white,
-            onPressed: () => Share.shareXFiles([XFile(file.path)]),
+            onPressed: () => isDesktop ? _openExportLocation(file.path) : Share.shareXFiles([XFile(file.path)]),
           ),
         ),
       );
     }
   }
-
   static Future<void> exportSummaryCsv({
     required BuildContext context,
     required BatchRoutingProject project,
