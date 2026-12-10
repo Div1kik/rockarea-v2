@@ -17,7 +17,21 @@ enum TestRouteType {
   press,
   ultrasonic,
   protodyakonov,
+  shearCompression,
+  triaxialCompression,
 }
+
+enum BatchExportSection {
+  moisture,
+  dimensions,
+  waterDensity,
+  press,
+  ultrasonic,
+  protodyakonov,
+  shearCompression,
+  triaxialCompression,
+}
+
 
 enum PressTestKind {
   compression, // Сжатие Rc
@@ -126,6 +140,12 @@ class RoutedSample {
   double? splitAreaCm2;
   double? loadKn;
   PressTestKind pressKind;
+  // Shear with compression (GOST 21153.5-88)
+  double? shearAngleDeg;
+  double? shearLoadKn;
+  // Triaxial compression (GOST 21153.3-85)
+  double? triaxialLateralLoadKn;
+  double? triaxialVerticalLoadKn;
   double? tpUs;
   double? tsUs;
   double? dustHeightMm;
@@ -146,6 +166,10 @@ class RoutedSample {
     this.splitAreaCm2,
     this.loadKn,
     this.pressKind = PressTestKind.compression,
+    this.shearAngleDeg,
+    this.shearLoadKn,
+    this.triaxialLateralLoadKn,
+    this.triaxialVerticalLoadKn,
     this.tpUs,
     this.tsUs,
     this.dustHeightMm,
@@ -255,6 +279,10 @@ class RoutedSample {
         'splitAreaCm2': splitAreaCm2,
         'loadKn': loadKn,
         'pressKind': pressKind.name,
+        'shearAngleDeg': shearAngleDeg,
+        'shearLoadKn': shearLoadKn,
+        'triaxialLateralLoadKn': triaxialLateralLoadKn,
+        'triaxialVerticalLoadKn': triaxialVerticalLoadKn,
         'tpUs': tpUs,
         'tsUs': tsUs,
         'dustHeightMm': dustHeightMm,
@@ -282,6 +310,10 @@ class RoutedSample {
       splitAreaCm2: (json['splitAreaCm2'] as num?)?.toDouble(),
       loadKn: (json['loadKn'] as num?)?.toDouble(),
       pressKind: parsedKind,
+      shearAngleDeg: (json['shearAngleDeg'] as num?)?.toDouble(),
+      shearLoadKn: (json['shearLoadKn'] as num?)?.toDouble(),
+      triaxialLateralLoadKn: (json['triaxialLateralLoadKn'] as num?)?.toDouble(),
+      triaxialVerticalLoadKn: (json['triaxialVerticalLoadKn'] as num?)?.toDouble(),
       tpUs: (json['tpUs'] as num?)?.toDouble(),
       tsUs: (json['tsUs'] as num?)?.toDouble(),
       dustHeightMm: (json['dustHeightMm'] as num?)?.toDouble(),
@@ -537,63 +569,75 @@ class BatchRoutingStorage {
     return d?.round();
   }
 
-  static String _buildCsvForProjects(List<BatchRoutingProject> projects, String operatorName) {
+  static String _buildCsvForProjects(
+    List<BatchRoutingProject> projects,
+    String operatorName, {
+    Set<BatchExportSection>? sections,
+    Set<PressTestKind>? pressKinds,
+  }) {
+    final selected = sections ?? BatchExportSection.values.toSet();
+    final selectedPressKinds = pressKinds ?? PressTestKind.values.toSet();
+    final onlyPress = selected.length == 1 && selected.contains(BatchExportSection.press);
     final sb = StringBuffer();
-    sb.write(
-      'Партия;'
-      'Порода;'
-      'Шифр пробы;'
-      'Образец;'
-      'Сост. (n/w/d);'
-      'm до, г;'
-      'm после, г;'
-      'Влажность W, %;'
-      'Диаметр d, мм;'
-      'Высота h, мм;'
-      'Плотн. геом., г/см3;'
-      'm обр., г;'
-      'm в воде, г;'
-      'Плотн. в воде, г/см3;'
-      'Площадь раскола, см2;'
-      'Метод пресса;'
-      'Нагрузка P, кН;'
-      'Прочность / Показатель, МПа;'
-      'Vp, м/с;'
-      'Протод. l/n, мм/уд.;'
-      'Исполнитель;'
-      'Дата и время выполнения образца\r\n',
-    );
+    final headers = <String>['Партия', 'Порода', 'Шифр пробы', 'Образец', 'Сост. (n/w/d)'];
+    if (selected.contains(BatchExportSection.moisture)) {
+      headers.addAll(['m до, г', 'm после, г', 'Влажность W, %']);
+    }
+    if (selected.contains(BatchExportSection.dimensions)) {
+      headers.addAll(['Диаметр d, мм', 'Высота h, мм', 'Плотн. геом., г/см3']);
+    }
+    if (selected.contains(BatchExportSection.waterDensity)) {
+      headers.addAll(['m обр., г', 'm в воде, г', 'Плотн. в воде, г/см3']);
+    }
+    if (selected.contains(BatchExportSection.press)) {
+      headers.addAll(['Площадь раскола, см2', 'Тип пресса', 'Нагрузка P, кН', 'Прочность / предел, МПа']);
+    }
+    if (selected.contains(BatchExportSection.ultrasonic)) headers.addAll(['Vp, м/с']);
+    if (selected.contains(BatchExportSection.protodyakonov)) headers.addAll(['Протодьяконов l/n, мм/уд.']);
+    if (selected.contains(BatchExportSection.shearCompression)) {
+      headers.addAll(['Срез: угол, град', 'Срез: нагрузка, кН', 'ГОСТ 21153.5-88']);
+    }
+    if (selected.contains(BatchExportSection.triaxialCompression)) {
+      headers.addAll(['Трёхосное: боковая нагрузка, кН', 'Трёхосное: вертикальная нагрузка, кН', 'ГОСТ 21153.3-85']);
+    }
+    headers.addAll(['Исполнитель', 'Дата и время выполнения образца']);
+    sb.write('${headers.join(';')}\r\n');
 
     for (final project in projects) {
       final batchLabel = project.displayBatchName.replaceAll(';', ',');
       final lithoLabel = project.lithotype.name.replaceAll(';', ',');
       for (final probe in project.probes) {
-        final probeCode = (probe.code.isNotEmpty ? probe.code : '—').replaceAll(';', ',');
+        final probeCode = (probe.code.isNotEmpty ? probe.code : '-').replaceAll(';', ',');
         for (final s in probe.samples) {
-          sb.write(
-            '$batchLabel;'
-            '$lithoLabel;'
-            '$probeCode;'
-            '${s.sampleNo};'
-            '${s.condition};'
-            '${_fmtNum(s.massBeforeG, 2)};'
-            '${_fmtNum(s.massAfterG, 2)};'
-            '${_fmtNum(s.moisturePercent, 2)};'
-            '${_fmtNum(s.diameterMm, 2)};'
-            '${_fmtNum(s.heightMm, 2)};'
-            '${_fmtNum(s.geomDensityGcm3, 3)};'
-            '${_fmtNum(s.sampleMassG, 2)};'
-            '${_fmtNum(s.inWaterMassG, 2)};'
-            '${_fmtNum(s.waterDensityCalcGcm3, 3)};'
-            '${_fmtNum(s.splitAreaCm2, 2)};'
-            '${s.pressKindShortLabel};'
-            '${_fmtNum(s.loadKn, 2)};'
-            '${_fmtNum(s.pressStrengthMpa, 1)};'
-            '${_fmtNum(s.vpMs, 0)};'
-            '${_fmtNum(s.protoHeightPerDropMm, 2)};'
-            '${operatorName.replaceAll(';', ',')};'
-            '${s.recordedAt}\r\n',
-          );
+          final pressMatches = selectedPressKinds.contains(s.pressKind);
+          if (onlyPress && !pressMatches) continue;
+          final row = <String>[batchLabel, lithoLabel, probeCode, s.sampleNo, s.condition];
+          if (selected.contains(BatchExportSection.moisture)) {
+            row.addAll([_fmtNum(s.massBeforeG, 2), _fmtNum(s.massAfterG, 2), _fmtNum(s.moisturePercent, 2)]);
+          }
+          if (selected.contains(BatchExportSection.dimensions)) {
+            row.addAll([_fmtNum(s.diameterMm, 2), _fmtNum(s.heightMm, 2), _fmtNum(s.geomDensityGcm3, 3)]);
+          }
+          if (selected.contains(BatchExportSection.waterDensity)) {
+            row.addAll([_fmtNum(s.sampleMassG, 2), _fmtNum(s.inWaterMassG, 2), _fmtNum(s.waterDensityCalcGcm3, 3)]);
+          }
+          if (selected.contains(BatchExportSection.press)) {
+            if (pressMatches) {
+              row.addAll([_fmtNum(s.splitAreaCm2, 2), s.pressKindShortLabel, _fmtNum(s.loadKn, 2), _fmtNum(s.pressStrengthMpa, 1)]);
+            } else {
+              row.addAll(['', '', '', '']);
+            }
+          }
+          if (selected.contains(BatchExportSection.ultrasonic)) row.addAll([_fmtNum(s.vpMs, 0)]);
+          if (selected.contains(BatchExportSection.protodyakonov)) row.addAll([_fmtNum(s.protoHeightPerDropMm, 2)]);
+          if (selected.contains(BatchExportSection.shearCompression)) {
+            row.addAll([_fmtNum(s.shearAngleDeg, 1), _fmtNum(s.shearLoadKn, 2), 'ГОСТ 21153.5-88']);
+          }
+          if (selected.contains(BatchExportSection.triaxialCompression)) {
+            row.addAll([_fmtNum(s.triaxialLateralLoadKn, 2), _fmtNum(s.triaxialVerticalLoadKn, 2), 'ГОСТ 21153.3-85']);
+          }
+          row.addAll([operatorName.replaceAll(';', ','), s.recordedAt]);
+          sb.write('${row.join(';')}\r\n');
         }
       }
     }
@@ -620,6 +664,9 @@ class BatchRoutingStorage {
   static Future<void> exportProjectsCsv({
     required BuildContext context,
     required List<BatchRoutingProject> projects,
+    Set<BatchExportSection>? sections,
+    Set<PressTestKind>? pressKinds,
+    String? filePrefix,
   }) async {
     if (projects.isEmpty) return;
     for (final p in projects) {
@@ -627,24 +674,18 @@ class BatchRoutingStorage {
     }
     if (!context.mounted) return;
     final operatorName = await DeviceOperatorService.ensureOperatorName(context);
-    final csvStr = _buildCsvForProjects(projects, operatorName);
+    final csvStr = _buildCsvForProjects(projects, operatorName, sections: sections, pressKinds: pressKinds);
     final bytes = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(csvStr)];
-
     final baseName = projects.length == 1
-        ? 'Сводка_партии_${projects.first.displayBatchName.replaceAll(RegExp(r'[^\w\dА-Яа-я]'), '_')}'
-        : 'Сводка_партий_${projects.length}_шт_${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+        ? '${filePrefix ?? 'Сводка_партии'}_${projects.first.displayBatchName.replaceAll(RegExp(r'[^\w\d\u0400-\u04FF-]'), '_')}'
+        : '${filePrefix ?? 'Сводка_партий'}_${projects.length}_${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
     final file = await _writeExportFile('$baseName.csv', bytes);
-
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: const Color(0xFF059669),
-          content: Text('CSV сохранён (${projects.length} партий):\n${file.path}'),
-          action: SnackBarAction(
-            label: 'Отправить',
-            textColor: Colors.white,
-            onPressed: () => Share.shareXFiles([XFile(file.path)]),
-          ),
+          content: Text('CSV сохранён (${projects.length}):\n${file.path}'),
+          action: SnackBarAction(label: 'Поделиться', textColor: Colors.white, onPressed: () => Share.shareXFiles([XFile(file.path)])),
         ),
       );
     }
@@ -695,8 +736,10 @@ class BatchRoutingStorage {
   static Future<void> exportSummaryCsv({
     required BuildContext context,
     required BatchRoutingProject project,
-  }) =>
-      exportProjectsCsv(context: context, projects: [project]);
+    Set<BatchExportSection>? sections,
+    Set<PressTestKind>? pressKinds,
+    String? filePrefix,
+  }) => exportProjectsCsv(context: context, projects: [project], sections: sections, pressKinds: pressKinds, filePrefix: filePrefix);
 
   static Future<void> exportDesktopJson({
     required BuildContext context,
@@ -941,6 +984,128 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
     }
   }
 
+  Future<void> _openExportDialog(List<BatchRoutingProject> targets) async {
+    if (targets.isEmpty) return;
+    final sections = <BatchExportSection>{...BatchExportSection.values};
+    final pressKinds = <PressTestKind>{...PressTestKind.values};
+    bool allSections = true;
+
+    String sectionLabel(BatchExportSection sec) {
+      switch (sec) {
+        case BatchExportSection.moisture: return 'Влажность (W)';
+        case BatchExportSection.dimensions: return 'Размеры (d, h)';
+        case BatchExportSection.waterDensity: return 'Плотность (гидростат.)';
+        case BatchExportSection.press: return 'Пресс / прочность';
+        case BatchExportSection.ultrasonic: return 'УЗК';
+        case BatchExportSection.protodyakonov: return 'Протодьяконов';
+        case BatchExportSection.shearCompression: return 'Срез со сжатием (угол, кН) / ГОСТ 21153.5-88';
+        case BatchExportSection.triaxialCompression: return 'Трёхосное сжатие (бок/верт, кН) / ГОСТ 21153.3-85';
+      }
+    }
+    String pressKindLabel(PressTestKind k) {
+      switch (k) {
+        case PressTestKind.compression: return 'Сжатие Rc';
+        case PressTestKind.tension: return 'Растяжение Rt';
+        case PressTestKind.brazilian: return 'Бразильский';
+        case PressTestKind.spheres: return 'Шарики';
+      }
+    }
+    String prefixForSelection() {
+      if (allSections && sections.length == BatchExportSection.values.length && pressKinds.length == PressTestKind.values.length) {
+        return targets.length == 1 ? 'Сводка_партии' : 'Сводка_партий';
+      }
+      if (sections.length == 1 && sections.first == BatchExportSection.press && pressKinds.length == 1 && pressKinds.first == PressTestKind.tension) {
+        return targets.length == 1 ? 'Растяжение_партии' : 'Растяжение_партий';
+      }
+      return targets.length == 1 ? 'Выборочная_сводка_партии' : 'Выборочная_сводка_партий';
+    }
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          void syncAllFlag() {
+            allSections = sections.length == BatchExportSection.values.length && pressKinds.length == PressTestKind.values.length;
+          }
+          return AlertDialog(
+            backgroundColor: Colors.white,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            title: Text('Экспорт (${targets.length})', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            content: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                CheckboxListTile(
+                  dense: true, contentPadding: EdgeInsets.zero, value: allSections,
+                  title: const Text('Общая сводная (все модули)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  onChanged: (v) {
+                    setLocal(() {
+                      allSections = v ?? false;
+                      sections..clear()..addAll(allSections ? BatchExportSection.values : <BatchExportSection>{});
+                      pressKinds..clear()..addAll(allSections ? PressTestKind.values : <PressTestKind>{});
+                    });
+                  },
+                ),
+                const Divider(height: 10),
+                const Text('Модули для выгрузки:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF475569))),
+                ...BatchExportSection.values.map((sec) => CheckboxListTile(
+                  dense: true, contentPadding: EdgeInsets.zero, value: sections.contains(sec),
+                  title: Text(sectionLabel(sec), style: const TextStyle(fontSize: 12)),
+                  onChanged: (v) {
+                    setLocal(() {
+                      if (v == true) {
+                        sections.add(sec);
+                        if (sec == BatchExportSection.press && pressKinds.isEmpty) pressKinds.addAll(PressTestKind.values);
+                      } else {
+                        sections.remove(sec);
+                      }
+                      syncAllFlag();
+                    });
+                  },
+                )),
+                if (sections.contains(BatchExportSection.press)) ...[
+                  const SizedBox(height: 6),
+                  const Text('Фильтр по пресс-испытаниям:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF475569))),
+                  const SizedBox(height: 4),
+                  Wrap(spacing: 6, runSpacing: 4, children: [
+                    for (final k in PressTestKind.values)
+                      FilterChip(
+                        visualDensity: VisualDensity.compact,
+                        selected: pressKinds.contains(k),
+                        label: Text(pressKindLabel(k), style: const TextStyle(fontSize: 11)),
+                        onSelected: (v) { setLocal(() { v ? pressKinds.add(k) : pressKinds.remove(k); syncAllFlag(); }); },
+                      ),
+                  ]),
+                  const SizedBox(height: 4),
+                  const Text('Чтобы выгрузить только растяжение строками, выберите только модуль "Пресс" и отметьте только "Растяжение".', style: TextStyle(fontSize: 10, color: Color(0xFF64748B))),
+                ],
+              ]),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+              TextButton(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  await BatchRoutingStorage.exportProjectsJson(context: context, projects: targets);
+                },
+                child: const Text('JSON'),
+              ),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
+                onPressed: () async {
+                  if (sections.isEmpty) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Выберите хотя бы один модуль для выгрузки'))); return; }
+                  if (sections.contains(BatchExportSection.press) && pressKinds.isEmpty) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Для модуля \"Пресс\" выберите хотя бы один тип испытания'))); return; }
+                  Navigator.pop(ctx);
+                  await BatchRoutingStorage.exportProjectsCsv(context: context, projects: targets, sections: Set<BatchExportSection>.from(sections), pressKinds: Set<PressTestKind>.from(pressKinds), filePrefix: prefixForSelection());
+                },
+                icon: const Icon(Icons.table_view, size: 16),
+                label: const Text('Выгрузить CSV'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _openEditor([BatchRoutingProject? project]) async {
     await Navigator.push(
       context,
@@ -1087,35 +1252,16 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
             onPressed: _importBatchFromFile,
           ),
           if (_projects.isNotEmpty)
-            PopupMenuButton<String>(
+            IconButton(
               icon: const Icon(Icons.file_download_outlined, color: Color(0xFF2563EB)),
-              tooltip: 'Экспорт партий',
-              onSelected: (val) {
-                final targets = _selectionMode && _selectedProjects.isNotEmpty ? _selectedProjects : _projects;
-                if (val == 'csv') {
-                  BatchRoutingStorage.exportProjectsCsv(context: context, projects: targets);
-                } else if (val == 'json') {
-                  BatchRoutingStorage.exportProjectsJson(context: context, projects: targets);
-                }
+              tooltip: 'Экспорт',
+              onPressed: () async {
+                final targets = _selectionMode && _selectedProjects.isNotEmpty
+                    ? List<BatchRoutingProject>.from(_selectedProjects)
+                    : List<BatchRoutingProject>.from(_projects);
+                if (targets.isEmpty || !context.mounted) return;
+                await _openExportDialog(targets);
               },
-              itemBuilder: (_) => [
-                PopupMenuItem(
-                  value: 'csv',
-                  child: Text(
-                    _selectionMode && _selectedProjects.isNotEmpty
-                        ? 'Выгрузить выбранные в .csv (${_selectedProjects.length})'
-                        : 'Выгрузить все в .csv (Excel)',
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'json',
-                  child: Text(
-                    _selectionMode && _selectedProjects.isNotEmpty
-                        ? 'Выгрузить выбранные в .json (${_selectedProjects.length})'
-                        : 'Выгрузить все в .json (ПК)',
-                  ),
-                ),
-              ],
             ),
         ],
       ),
@@ -1429,17 +1575,21 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
   String _routeShortTitle(TestRouteType t) {
     switch (t) {
       case TestRouteType.moisture:
-        return 'Взвешивание (W)';
+        return 'Влажность';
       case TestRouteType.dimensions:
-        return 'Обмер (d, h)';
+        return 'Размеры';
       case TestRouteType.waterDensity:
         return 'Плотность (вода)';
       case TestRouteType.press:
         return 'Пресс';
       case TestRouteType.ultrasonic:
-        return 'Ультразвук';
+        return 'УЗК';
       case TestRouteType.protodyakonov:
         return 'Протодьяконов';
+      case TestRouteType.shearCompression:
+        return 'Срез + сжатие';
+      case TestRouteType.triaxialCompression:
+        return 'Трёхосное сжатие';
     }
   }
 
@@ -1461,7 +1611,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     final countCtrl = TextEditingController(text: '44');
     final startIdxCtrl = TextEditingController(text: '1');
     final samplesCtrl = TextEditingController(text: '6');
-    String cond = 'n';
+    final selectedConds = <String>{'n'};
     final selectedRoutes = <TestRouteType>{};
     PressTestKind kind = PressTestKind.compression;
     bool createPairedPress = false;
@@ -1538,10 +1688,24 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                     for (final c in ['n', 'w', 'd']) ...[
                       ChoiceChip(
                         visualDensity: VisualDensity.compact,
-                        selected: cond == c,
+                        selected: selectedConds.contains(c),
                         selectedColor: const Color(0xFF2563EB),
-                        label: Text(c, style: TextStyle(fontSize: 11, color: cond == c ? Colors.white : const Color(0xFF334155))),
-                        onSelected: (_) => setLocal(() => cond = c),
+                        label: Text(
+                          c,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: selectedConds.contains(c) ? Colors.white : const Color(0xFF334155),
+                          ),
+                        ),
+                        onSelected: (val) {
+                          setLocal(() {
+                            if (val) {
+                              selectedConds.add(c);
+                            } else if (selectedConds.length > 1) {
+                              selectedConds.remove(c);
+                            }
+                          });
+                        },
                       ),
                       const SizedBox(width: 6),
                     ],
@@ -1657,29 +1821,31 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                     _project.probes.clear();
                   }
                   final tsBase = DateTime.now().microsecondsSinceEpoch;
-                  for (int i = 0; i < count; i++) {
-                    final no = startNo + i;
-                    _project.probes.add(
-                      ProbeGroup(
-                        id: 'p_${tsBase}_${i}_a',
-                        code: '$prefix $no',
-                        condition: cond,
-                        plannedCount: perProbe,
-                        defaultPressKind: kind,
-                        routes: Set<TestRouteType>.from(selectedRoutes),
-                      ),
-                    );
-                    if (selectedRoutes.contains(TestRouteType.press) && createPairedPress) {
+                  for (final cond in ['n', 'w', 'd'].where((c) => selectedConds.contains(c))) {
+                    for (int i = 0; i < count; i++) {
+                      final no = startNo + i;
                       _project.probes.add(
                         ProbeGroup(
-                          id: 'p_${tsBase}_${i}_b',
-                          code: '$prefix $no (${_pressKindLabel(pairedKind)})',
+                          id: 'p_${tsBase}_${cond}_${i}_a',
+                          code: '$prefix $no',
                           condition: cond,
                           plannedCount: perProbe,
-                          defaultPressKind: pairedKind,
+                          defaultPressKind: kind,
                           routes: Set<TestRouteType>.from(selectedRoutes),
                         ),
                       );
+                      if (selectedRoutes.contains(TestRouteType.press) && createPairedPress) {
+                        _project.probes.add(
+                          ProbeGroup(
+                            id: 'p_${tsBase}_${cond}_${i}_b',
+                            code: '$prefix $no (${_pressKindLabel(pairedKind)})',
+                            condition: cond,
+                            plannedCount: perProbe,
+                            defaultPressKind: pairedKind,
+                            routes: Set<TestRouteType>.from(selectedRoutes),
+                          ),
+                        );
+                      }
                     }
                   }
                 });
@@ -1797,22 +1963,14 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
               tooltip: _headerCollapsed ? 'Развернуть шапку' : 'Свернуть шапку',
               onPressed: () => setState(() => _headerCollapsed = !_headerCollapsed),
             ),
-            PopupMenuButton<String>(
+            IconButton(
               icon: const Icon(Icons.file_download_outlined, color: Color(0xFF2563EB)),
-              tooltip: 'Выгрузка',
-              onSelected: (val) async {
+              tooltip: 'Экспорт',
+              onPressed: () async {
                 await _autoSaveSilently();
                 if (!context.mounted) return;
-                if (val == 'csv') {
-                  BatchRoutingStorage.exportSummaryCsv(context: context, project: _project);
-                } else if (val == 'json') {
-                  BatchRoutingStorage.exportDesktopJson(context: context, project: _project);
-                }
+                await _openExportDialog();
               },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'csv', child: Text('Сводная таблица (.csv / Excel)')),
-                PopupMenuItem(value: 'json', child: Text('Пакет для ПК (.json)')),
-              ],
             ),
             IconButton(
               icon: const Icon(Icons.save_outlined, color: Color(0xFF2563EB)),
@@ -2030,6 +2188,8 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                 _routeChip(probe, TestRouteType.press, 'Пресс'),
                 _routeChip(probe, TestRouteType.ultrasonic, 'Ультразвук'),
                 _routeChip(probe, TestRouteType.protodyakonov, 'Протодьяконов'),
+                _routeChip(probe, TestRouteType.shearCompression, 'Срез+сжатие'),
+                _routeChip(probe, TestRouteType.triaxialCompression, 'Трёхосное'),
               ],
             ),
             if (probe.routes.contains(TestRouteType.press)) ...[
@@ -2412,6 +2572,8 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     final pressProbes = _project.probesWithRoute(TestRouteType.press);
     final usProbes = _project.probesWithRoute(TestRouteType.ultrasonic);
     final protoProbes = _project.probesWithRoute(TestRouteType.protodyakonov);
+    final shearProbes = _project.probesWithRoute(TestRouteType.shearCompression);
+    final triaxialProbes = _project.probesWithRoute(TestRouteType.triaxialCompression);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 28),
@@ -2451,8 +2613,22 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
           const SizedBox(height: 4),
           for (final probe in protoProbes)
             for (final s in probe.samples) _buildProtoRow(probe, s),
+
+          const SizedBox(height: 10),
         ],
-        if (pressProbes.isEmpty && usProbes.isEmpty && protoProbes.isEmpty)
+        if (shearProbes.isNotEmpty) ...[
+          const Text('Срез со сжатием (угол, кН) / ГОСТ 21153.5-88', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF7C3AED))),
+          const SizedBox(height: 4),
+          for (final probe in shearProbes)
+            for (final s in probe.samples) _buildShearRow(probe, s),
+          const SizedBox(height: 10),
+        ],
+        if (triaxialProbes.isNotEmpty) ...[
+          const Text('Трёхосное сжатие (боковая/вертикальная, кН) / ГОСТ 21153.3-85', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0F766E))),
+          const SizedBox(height: 4),
+          for (final probe in triaxialProbes)
+            for (final s in probe.samples) _buildTriaxialRow(probe, s),        ],
+        if (pressProbes.isEmpty && usProbes.isEmpty && protoProbes.isEmpty && shearProbes.isEmpty && triaxialProbes.isEmpty)
           const Padding(
             padding: EdgeInsets.all(24),
             child: Text(
@@ -2467,6 +2643,9 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
 
   Widget _buildPressRow(ProbeGroup probe, RoutedSample s) {
     final strength = s.pressStrengthMpa;
+    final isBrazilian = s.pressKind == PressTestKind.brazilian;
+    final isSpheres = s.pressKind == PressTestKind.spheres;
+    final strengthLabel = isBrazilian ? 'Rt' : (isSpheres ? 'Предел' : 'Rc');
 
     return Card(
       color: Colors.white,
@@ -2476,62 +2655,102 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
         child: Row(
           children: [
             SizedBox(
-              width: 56,
-              child: Text('Обр. ${s.sampleNo}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-            ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: _smallDoubleField('P, кН', s.loadKn, (v) {
-                _mutateAndAutoSave(() {
-                  s.loadKn = v;
-                  s.touchTimestamp();
-                });
-              }),
+              width: 96,
+              child: Text(
+                '${probe.code.isNotEmpty ? probe.code : "-"} #${s.sampleNo}',
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+              ),
             ),
             const SizedBox(width: 6),
+            if (isSpheres) ...[
+              Expanded(
+                child: TextFormField(
+                  key: ValueKey('press_split_${probe.id}_${s.sampleNo}_${s.splitAreaCm2}'),
+                  initialValue: s.splitAreaCm2 != null ? s.splitAreaCm2.toString() : '',
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'Площадь, см2',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                    contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                  ),
+                  onChanged: (v) {
+                    _mutateAndAutoSave(() {
+                      s.splitAreaCm2 = double.tryParse(v.trim().replaceAll(',', '.'));
+                      s.touchTimestamp();
+                    });
+                  },
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
             Expanded(
               child: TextFormField(
-                key: ValueKey('press_split_${probe.id}_${s.sampleNo}_${s.splitAreaCm2}'),
-                initialValue: s.splitAreaCm2 != null ? s.splitAreaCm2.toString() : '',
+                key: ValueKey('press_load_${probe.id}_${s.sampleNo}_${s.loadKn}'),
+                initialValue: s.loadKn != null ? s.loadKn.toString() : '',
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: 'Площадь раскола, см²',
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  labelText: isSpheres ? 'Нагрузка, кН' : 'P, кН',
+                  border: const OutlineInputBorder(),
                   isDense: true,
-                  contentPadding: EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
                 ),
                 onChanged: (v) {
                   _mutateAndAutoSave(() {
-                    s.splitAreaCm2 = double.tryParse(v.trim().replaceAll(',', '.'));
+                    s.loadKn = double.tryParse(v.trim().replaceAll(',', '.'));
                     s.touchTimestamp();
                   });
                 },
               ),
             ),
-            const SizedBox(width: 6),
-            InkWell(
-              onTap: () {
-                final nextIdx = (s.pressKind.index + 1) % PressTestKind.values.length;
-                _mutateAndAutoSave(() {
-                  s.pressKind = PressTestKind.values[nextIdx];
-                  s.touchTimestamp();
-                });
-              },
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-                decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(6)),
-                child: Text(s.pressKindShortLabel, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
-              ),
-            ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 8),
             SizedBox(
-              width: 58,
+              width: 82,
               child: Text(
-                strength != null ? '${strength.toStringAsFixed(1)}\nМПа' : '—',
+                strength != null ? '$strengthLabel ${strength.toStringAsFixed(1)}' : '$strengthLabel —',
                 textAlign: TextAlign.right,
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: isBrazilian ? const Color(0xFFB45309) : const Color(0xFF059669)),
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildShearRow(ProbeGroup probe, RoutedSample s) {
+    return Card(
+      color: Colors.white,
+      margin: const EdgeInsets.only(bottom: 5),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(
+          children: [
+            SizedBox(width: 96, child: Text('${probe.code.isNotEmpty ? probe.code : "-"} #${s.sampleNo}', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+            const SizedBox(width: 6),
+            Expanded(child: _smallDoubleField('Угол, град', s.shearAngleDeg, (v) { _mutateAndAutoSave(() { s.shearAngleDeg = v; s.touchTimestamp(); }); })),
+            const SizedBox(width: 6),
+            Expanded(child: _smallDoubleField('Нагрузка, кН', s.shearLoadKn, (v) { _mutateAndAutoSave(() { s.shearLoadKn = v; s.touchTimestamp(); }); })),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTriaxialRow(ProbeGroup probe, RoutedSample s) {
+    return Card(
+      color: Colors.white,
+      margin: const EdgeInsets.only(bottom: 5),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(
+          children: [
+            SizedBox(width: 96, child: Text('${probe.code.isNotEmpty ? probe.code : "-"} #${s.sampleNo}', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+            const SizedBox(width: 6),
+            Expanded(child: _smallDoubleField('Боковая, кН', s.triaxialLateralLoadKn, (v) { _mutateAndAutoSave(() { s.triaxialLateralLoadKn = v; s.touchTimestamp(); }); })),
+            const SizedBox(width: 6),
+            Expanded(child: _smallDoubleField('Вертикальная, кН', s.triaxialVerticalLoadKn, (v) { _mutateAndAutoSave(() { s.triaxialVerticalLoadKn = v; s.touchTimestamp(); }); })),
           ],
         ),
       ),
@@ -2752,6 +2971,137 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             ],
           ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _openExportDialog() async {
+    final sections = <BatchExportSection>{...BatchExportSection.values};
+    final pressKinds = <PressTestKind>{...PressTestKind.values};
+    bool allSections = true;
+
+    String sectionLabel(BatchExportSection sec) {
+      switch (sec) {
+        case BatchExportSection.moisture: return 'Влажность (W)';
+        case BatchExportSection.dimensions: return 'Размеры (d, h)';
+        case BatchExportSection.waterDensity: return 'Плотность (гидростат.)';
+        case BatchExportSection.press: return 'Пресс / прочность';
+        case BatchExportSection.ultrasonic: return 'УЗК';
+        case BatchExportSection.protodyakonov: return 'Протодьяконов';
+        case BatchExportSection.shearCompression: return 'Срез со сжатием (угол, кН) / ГОСТ 21153.5-88';
+        case BatchExportSection.triaxialCompression: return 'Трёхосное сжатие (бок/верт, кН) / ГОСТ 21153.3-85';
+      }
+    }
+    String pressKindLabel(PressTestKind k) {
+      switch (k) {
+        case PressTestKind.compression: return 'Сжатие Rc';
+        case PressTestKind.tension: return 'Растяжение Rt';
+        case PressTestKind.brazilian: return 'Бразильский';
+        case PressTestKind.spheres: return 'Шарики';
+      }
+    }
+    String prefixForSelection() {
+      if (allSections && sections.length == BatchExportSection.values.length && pressKinds.length == PressTestKind.values.length) {
+        return 'Сводка_партии';
+      }
+      if (sections.length == 1 && sections.first == BatchExportSection.press && pressKinds.length == 1 && pressKinds.first == PressTestKind.tension) {
+        return 'Растяжение_партии';
+      }
+      if (sections.length == 1) {
+        final only = sections.first;
+        if (only == BatchExportSection.press) return 'Прочность_партии';
+        if (only == BatchExportSection.shearCompression) return 'Срез_со_сжатием_партии';
+        if (only == BatchExportSection.triaxialCompression) return 'Трехосное_сжатие_партии';
+      }
+      return 'Выборочная_сводка_партии';
+    }
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          void syncAllFlag() {
+            allSections = sections.length == BatchExportSection.values.length && pressKinds.length == PressTestKind.values.length;
+          }
+          return AlertDialog(
+            backgroundColor: Colors.white,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            title: const Text('Экспорт сводной', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            content: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                CheckboxListTile(
+                  dense: true, contentPadding: EdgeInsets.zero, value: allSections,
+                  title: const Text('Общая сводная (все модули)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  onChanged: (v) {
+                    setLocal(() {
+                      allSections = v ?? false;
+                      sections..clear()..addAll(allSections ? BatchExportSection.values : <BatchExportSection>{});
+                      pressKinds..clear()..addAll(allSections ? PressTestKind.values : <PressTestKind>{});
+                    });
+                  },
+                ),
+                const Divider(height: 10),
+                const Text('Модули для выгрузки:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF475569))),
+                ...BatchExportSection.values.map((sec) => CheckboxListTile(
+                  dense: true, contentPadding: EdgeInsets.zero, value: sections.contains(sec),
+                  title: Text(sectionLabel(sec), style: const TextStyle(fontSize: 12)),
+                  onChanged: (v) {
+                    setLocal(() {
+                      if (v == true) {
+                        sections.add(sec);
+                        if (sec == BatchExportSection.press && pressKinds.isEmpty) pressKinds.addAll(PressTestKind.values);
+                      } else {
+                        sections.remove(sec);
+                      }
+                      syncAllFlag();
+                    });
+                  },
+                )),
+                if (sections.contains(BatchExportSection.press)) ...[
+                  const SizedBox(height: 6),
+                  const Text('Фильтр по пресс-испытаниям:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF475569))),
+                  const SizedBox(height: 4),
+                  Wrap(spacing: 6, runSpacing: 4, children: [
+                    for (final k in PressTestKind.values)
+                      FilterChip(
+                        visualDensity: VisualDensity.compact,
+                        selected: pressKinds.contains(k),
+                        label: Text(pressKindLabel(k), style: const TextStyle(fontSize: 11)),
+                        onSelected: (v) { setLocal(() { v ? pressKinds.add(k) : pressKinds.remove(k); syncAllFlag(); }); },
+                      ),
+                  ]),
+                  const SizedBox(height: 4),
+                  const Text('Чтобы выгрузить только растяжение строками, выберите только модуль "Пресс" и отметьте только "Растяжение".', style: TextStyle(fontSize: 10, color: Color(0xFF64748B))),
+                ],
+              ]),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+              TextButton(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  await _autoSaveSilently();
+                  if (!mounted) return;
+                  await BatchRoutingStorage.exportDesktopJson(context: context, project: _project);
+                },
+                child: const Text('JSON (весь проект)'),
+              ),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
+                onPressed: () async {
+                  if (sections.isEmpty) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Выберите хотя бы один модуль для выгрузки'))); return; }
+                  if (sections.contains(BatchExportSection.press) && pressKinds.isEmpty) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Для модуля \"Пресс\" выберите хотя бы один тип испытания'))); return; }
+                  Navigator.pop(ctx);
+                  await _autoSaveSilently();
+                  if (!mounted) return;
+                  await BatchRoutingStorage.exportSummaryCsv(context: context, project: _project, sections: Set<BatchExportSection>.from(sections), pressKinds: Set<PressTestKind>.from(pressKinds), filePrefix: prefixForSelection());
+                },
+                icon: const Icon(Icons.table_view, size: 16),
+                label: const Text('Выгрузить CSV'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
