@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -9,22 +11,49 @@ import '../features/strength/strength_calculator_sheet.dart';
 
 class ExportService {
   /// Мгновенная запись CSV с директивой Excel sep=; и Windows CRLF
-  static Future<File> _writeCsvFile({
+  static bool get _isDesktopPlatform =>
+      !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+
+  static Future<void> _openExportLocation(String path) async {
+    try {
+      if (Platform.isWindows) {
+        await Process.run('explorer.exe', ['/select,', path]);
+      } else if (Platform.isMacOS) {
+        await Process.run('open', ['-R', path]);
+      } else if (Platform.isLinux) {
+        await Process.run('xdg-open', [File(path).parent.path]);
+      }
+    } catch (_) {}
+  }
+
+  static Future<File?> _writeCsvFile({
     required String filename,
     required String content,
   }) async {
-    File file;
     final formattedContent = 'sep=;\r\n$content';
     final bytes = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(formattedContent)];
 
     try {
+      if (_isDesktopPlatform) {
+        final savePath = await FilePicker.platform.saveFile(
+          dialogTitle: 'Сохранить CSV',
+          fileName: filename,
+          type: FileType.custom,
+          allowedExtensions: const ['csv'],
+        );
+        if (savePath == null || savePath.trim().isEmpty) return null;
+        final file = File(savePath);
+        await file.writeAsBytes(bytes, flush: false);
+        return file;
+      }
       final downloadDir = Directory('/storage/emulated/0/Download');
-      file = File('${downloadDir.path}/$filename');
+      final file = File('${downloadDir.path}/$filename');
       await file.writeAsBytes(bytes, flush: false);
       return file;
     } catch (_) {
+      if (_isDesktopPlatform) return null;
       final appDir = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
-      file = File('${appDir.path}/$filename');
+      final file = File('${appDir.path}/$filename');
       await file.writeAsBytes(bytes, flush: false);
       return file;
     }
@@ -49,28 +78,29 @@ class ExportService {
 
     final safeId = record.id.replaceAll(RegExp(r'[^\w\d]'), '_');
     final filename = 'Площади_${safeId}.csv';
-    final savedFile = await _writeCsvFile(filename: filename, content: sb.toString());
+        final savedFile = await _writeCsvFile(filename: filename, content: sb.toString());
+    if (savedFile == null) return;
 
     if (context.mounted) {
+      final isDesktop = _isDesktopPlatform;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: const Color(0xFF2563EB),
-          content: Text('Файл сохранен в Загрузки:\n${savedFile.path}'),
+          content: Text('Файл сохранён:\n${savedFile.path}'),
           duration: const Duration(seconds: 3),
           action: SnackBarAction(
-            label: 'Отправить',
+            label: isDesktop ? 'Открыть папку' : 'Поделиться',
             textColor: Colors.white,
-            onPressed: () => Share.shareXFiles([XFile(savedFile.path)]),
+            onPressed: () => isDesktop ? _openExportLocation(savedFile.path) : Share.shareXFiles([XFile(savedFile.path)]),
           ),
         ),
       );
     }
 
-    if (shareImmediately) {
+    if (shareImmediately && !_isDesktopPlatform) {
       await Share.shareXFiles([XFile(savedFile.path)], text: 'Ведомость площадей');
     }
   }
-
   /// 2. Результаты испытаний ГОСТ 24941-81 или комбинированный пересчет (Литотип + sigma_p)
   static Future<void> exportGostProtocol({
     required BuildContext context,
@@ -156,23 +186,25 @@ class ExportService {
     final suffix = useLithotypeConversion ? '_Литотип' : '';
     final filename = 'Результаты_испытаний_${safeId}$suffix.csv';
     final savedFile = await _writeCsvFile(filename: filename, content: sb.toString());
+    if (savedFile == null) return;
 
     if (context.mounted) {
+      final isDesktop = _isDesktopPlatform;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: const Color(0xFF059669),
-          content: Text('Файл сохранен в Загрузки:\n${savedFile.path}'),
+          content: Text('Файл сохранён:\n${savedFile.path}'),
           duration: const Duration(seconds: 4),
           action: SnackBarAction(
-            label: 'Отправить',
+            label: isDesktop ? 'Открыть папку' : 'Поделиться',
             textColor: Colors.white,
-            onPressed: () => Share.shareXFiles([XFile(savedFile.path)]),
+            onPressed: () => isDesktop ? _openExportLocation(savedFile.path) : Share.shareXFiles([XFile(savedFile.path)]),
           ),
         ),
       );
     }
 
-    if (shareImmediately) {
+    if (shareImmediately && !_isDesktopPlatform) {
       await Share.shareXFiles([XFile(savedFile.path)], text: 'Результаты испытаний $seriesId');
     }
   }
