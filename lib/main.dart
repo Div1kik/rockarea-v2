@@ -1,4 +1,7 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
 import 'features/archive/archive_screen.dart';
 import 'features/batch_routing/batch_routing_screen.dart';
@@ -46,9 +49,25 @@ class RockAreaApp extends StatelessWidget {
 class MainMenuScreen extends StatelessWidget {
   const MainMenuScreen({super.key});
 
-  void _showImageSourceDialog(BuildContext context) {
-    final ImagePicker picker = ImagePicker();
+  Future<void> _openImageForSegmentation(BuildContext context, String path) async {
+    if (!context.mounted) return;
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => VectorPolygonEditor(imagePath: path)));
+  }
 
+  Future<void> _showImageSourceDialog(BuildContext context) async {
+    final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+
+    if (isDesktop) {
+      final picked = await FilePicker.platform.pickFiles(type: FileType.image, allowMultiple: false);
+      final path = picked?.files.single.path;
+      if (path != null && context.mounted) {
+        await _openImageForSegmentation(context, path);
+      }
+      return;
+    }
+
+    final ImagePicker picker = ImagePicker();
+    if (!context.mounted) return;
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.white,
@@ -59,7 +78,7 @@ class MainMenuScreen extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Съемка керна на листе А4', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A))),
+            const Text('Фото для замера на А4', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A))),
             const SizedBox(height: 14),
             ListTile(
               leading: const Icon(Icons.camera_alt_outlined, color: Color(0xFF2563EB)),
@@ -68,7 +87,7 @@ class MainMenuScreen extends StatelessWidget {
                 Navigator.pop(ctx);
                 final XFile? file = await picker.pickImage(source: ImageSource.camera, maxWidth: 2400, maxHeight: 2400, imageQuality: 95);
                 if (file != null && context.mounted) {
-                  Navigator.push(context, MaterialPageRoute(builder: (_) => VectorPolygonEditor(imagePath: file.path)));
+                  await _openImageForSegmentation(context, file.path);
                 }
               },
             ),
@@ -79,7 +98,19 @@ class MainMenuScreen extends StatelessWidget {
                 Navigator.pop(ctx);
                 final XFile? file = await picker.pickImage(source: ImageSource.gallery, maxWidth: 2400, maxHeight: 2400, imageQuality: 95);
                 if (file != null && context.mounted) {
-                  Navigator.push(context, MaterialPageRoute(builder: (_) => VectorPolygonEditor(imagePath: file.path)));
+                  await _openImageForSegmentation(context, file.path);
+                }
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.folder_open_outlined, color: Color(0xFF475569)),
+              title: const Text('Выбрать файл', style: TextStyle(fontWeight: FontWeight.w600)),
+              onTap: () async {
+                Navigator.pop(ctx);
+                final picked = await FilePicker.platform.pickFiles(type: FileType.image, allowMultiple: false);
+                final path = picked?.files.single.path;
+                if (path != null && context.mounted) {
+                  await _openImageForSegmentation(context, path);
                 }
               },
             ),
@@ -88,7 +119,6 @@ class MainMenuScreen extends StatelessWidget {
       ),
     );
   }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
