@@ -309,7 +309,11 @@ class _ProtodyakonovModuleScreenState extends State<ProtodyakonovModuleScreen> {
                     ),
                   ),
                 )
-              : ListView.builder(
+              : Align(
+                  alignment: Alignment.topCenter,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1100),
+                    child: ListView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 90),
                   itemCount: _records.length,
                   itemBuilder: (context, idx) {
@@ -364,6 +368,8 @@ class _ProtodyakonovModuleScreenState extends State<ProtodyakonovModuleScreen> {
                       ),
                     );
                   },
+                ),
+                  ),
                 ),
     );
   }

@@ -509,7 +509,11 @@ class _DeformationModuleScreenState extends State<DeformationModuleScreen> {
                     ),
                   ),
                 )
-              : ListView.builder(
+              : Align(
+                  alignment: Alignment.topCenter,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1200),
+                    child: ListView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 90),
                   itemCount: _records.length,
                   itemBuilder: (context, idx) {
@@ -578,6 +582,8 @@ class _DeformationModuleScreenState extends State<DeformationModuleScreen> {
                       ),
                     );
                   },
+                ),
+                  ),
                 ),
     );
   }

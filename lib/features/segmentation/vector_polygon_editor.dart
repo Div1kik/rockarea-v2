@@ -1059,7 +1059,7 @@ class _VectorPolygonEditorState extends State<VectorPolygonEditor> {
                                         style: TextStyle(color: const Color(0xFF0F172A), fontWeight: isSelected ? FontWeight.bold : FontWeight.w500),
                                       ),
                                       subtitle: Text(
-                                        hasLoad ? 'P = ${existingData!.loadKn} кН | Rc = ${existingData.compStrengthMpa.toStringAsFixed(1)} МПа' : 'Тап по образцу для ввода шифра и P',
+                                        hasLoad ? 'P = ${existingData.loadKn} кН | Rc = ${existingData.compStrengthMpa.toStringAsFixed(1)} МПа' : 'Тап по образцу для ввода шифра и P',
                                         style: TextStyle(fontSize: 10, color: hasLoad ? const Color(0xFF059669) : const Color(0xFF64748B), fontWeight: hasLoad ? FontWeight.bold : FontWeight.normal),
                                       ),
                                       trailing: Row(

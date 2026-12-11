@@ -9,6 +9,7 @@ import 'features/calculator/circle_calculator_screen.dart';
 import 'features/deformation/deformation_screen.dart';
 import 'features/protodyakonov/protodyakonov_screen.dart';
 import 'features/segmentation/vector_polygon_editor.dart';
+import 'features/files/rockarea_files_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -129,8 +130,18 @@ class MainMenuScreen extends StatelessWidget {
         centerTitle: !isDesktop,
         actions: [
           IconButton(
+            icon: const Icon(Icons.snippet_folder_outlined, color: Color(0xFF0F766E)),
+            tooltip: 'Файлы RockArea (экспорт/фото)',
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const RockAreaFilesScreen()),
+              );
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.folder_outlined, color: Color(0xFF2563EB)),
-            tooltip: 'Журнал испытаний (Архив)',
+            tooltip: 'Архив испытаний',
             onPressed: () {
               Navigator.push(
                 context,

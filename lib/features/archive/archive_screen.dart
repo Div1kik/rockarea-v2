@@ -93,11 +93,15 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
           ? const Center(child: CircularProgressIndicator(color: Color(0xFF2563EB)))
           : _records.isEmpty
               ? const Center(
-                  child: Text('В журнале пока нет сохраненных серий', style: TextStyle(color: Color(0xFF94A3B8))),
+                  child: Text('В архиве пока нет сохранённых серий', style: TextStyle(color: Color(0xFF94A3B8))),
                 )
-              : ListView.builder(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                  itemCount: _records.length,
+              : Align(
+                  alignment: Alignment.topCenter,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1100),
+                    child: ListView.builder(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                      itemCount: _records.length,
                   itemBuilder: (ctx, idx) {
                     final r = _records[idx];
                     return Card(
@@ -166,6 +170,8 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
                       ),
                     );
                   },
+                ),
+                  ),
                 ),
     );
   }
