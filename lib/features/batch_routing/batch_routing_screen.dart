@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:excel/excel.dart' hide Border;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -875,6 +876,54 @@ class BatchRoutingStorage {
     }
   }
 
+  static String _cellValueToString(dynamic value) {
+    if (value == null) return '';
+    if (value is TextCellValue) return value.value.toString().trim();
+    if (value is IntCellValue) return value.value.toString();
+    if (value is DoubleCellValue) {
+      final v = value.value;
+      if (v == v.roundToDouble()) return v.toInt().toString();
+      return v.toString();
+    }
+    if (value is BoolCellValue) return value.value ? 'true' : 'false';
+    if (value is DateCellValue) {
+      final d = value.asDateTimeLocal();
+      return '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+    }
+    if (value is DateTimeCellValue) {
+      final d = value.asDateTimeLocal();
+      return '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    }
+    if (value is TimeCellValue) {
+      return '${value.hour.toString().padLeft(2, '0')}:${value.minute.toString().padLeft(2, '0')}';
+    }
+    return value.toString().trim();
+  }
+
+  static List<String> xlsxSheetNames(List<int> bytes) {
+    final excel = Excel.decodeBytes(bytes);
+    return excel.tables.keys.toList();
+  }
+
+  static String xlsxSheetToDelimitedText(List<int> bytes, {String? sheetName}) {
+    final excel = Excel.decodeBytes(bytes);
+    final name = sheetName ?? (excel.tables.keys.isNotEmpty ? excel.tables.keys.first : null);
+    if (name == null) return '';
+    final sheet = excel.tables[name];
+    if (sheet == null) return '';
+    final buf = StringBuffer();
+    for (final row in sheet.rows) {
+      final cells = row.map((c) => _cellValueToString(c?.value)).toList();
+      // trim trailing empty cells
+      var end = cells.length;
+      while (end > 0 && cells[end - 1].trim().isEmpty) end--;
+      if (end == 0) continue;
+      final trimmed = cells.take(end).map((v) => v.replaceAll('\t', ' ').replaceAll('\n', ' ')).join('\t');
+      buf.writeln(trimmed);
+    }
+    return buf.toString();
+  }
+
   static String _decodeCp1251(List<int> bytes) {
     const high = <int>[
       0x0402,0x0403,0x201A,0x0453,0x201E,0x2026,0x2020,0x2021,0x20AC,0x2030,0x0409,0x2039,0x040A,0x040C,0x040B,0x040F,
@@ -1298,7 +1347,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
     try {
       final picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['json', 'csv', 'tsv', 'txt'],
+        allowedExtensions: ['json', 'csv', 'tsv', 'txt', 'xlsx'],
       );
       if (picked == null || picked.files.isEmpty) return;
       final path = picked.files.first.path;
@@ -1306,14 +1355,53 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
 
       final file = File(path);
       final bytes = await file.readAsBytes();
-      final content = BatchRoutingStorage.decodeCustomerText(bytes);
       final ext = path.split('.').last.toLowerCase();
-      final baseName = picked.files.first.name.replaceAll(RegExp(r'\.(json|csv|tsv|txt)$', caseSensitive: false), '');
+      final baseName = picked.files.first.name.replaceAll(RegExp(r'\.(json|csv|tsv|txt|xlsx)$', caseSensitive: false), '');
 
       List<BatchRoutingProject> imported = [];
       if (ext == 'json') {
+        final content = BatchRoutingStorage.decodeCustomerText(bytes);
         imported = BatchRoutingStorage.parseJsonContent(content);
       } else {
+        String content;
+        if (ext == 'xlsx') {
+          final sheets = BatchRoutingStorage.xlsxSheetNames(bytes);
+          if (sheets.isEmpty) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(backgroundColor: Color(0xFFDC2626), content: Text('В XLSX не найдено листов для импорта.')));
+            }
+            return;
+          }
+          String selectedSheet = sheets.first;
+          if (sheets.length > 1 && mounted) {
+            final pickedSheet = await showDialog<String>(
+              context: context,
+              builder: (ctx) => StatefulBuilder(
+                builder: (ctx, setLocal) => AlertDialog(
+                  backgroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  title: const Text('Выберите лист Excel', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  content: DropdownButtonFormField<String>(
+                    value: selectedSheet,
+                    items: sheets.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+                    onChanged: (v) => setLocal(() => selectedSheet = v ?? selectedSheet),
+                    decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
+                  ),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+                    ElevatedButton(onPressed: () => Navigator.pop(ctx, selectedSheet), child: const Text('Далее')),
+                  ],
+                ),
+              ),
+            );
+            if (pickedSheet == null) return;
+            selectedSheet = pickedSheet;
+          }
+          content = BatchRoutingStorage.xlsxSheetToDelimitedText(bytes, sheetName: selectedSheet);
+        } else {
+          content = BatchRoutingStorage.decodeCustomerText(bytes);
+        }
+
         final prepared = await _showDelimitedImportDialog(content: content, fallbackTitle: baseName);
         if (prepared == null) return;
         imported = BatchRoutingStorage.parseCsvContent(
