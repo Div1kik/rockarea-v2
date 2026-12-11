@@ -2514,7 +2514,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
             ),
           ),
-          for (int i = 0; i < probe.samples.length; i++) _buildMoistureSampleCard(probe, i),
+          _responsiveRows([for (int i = 0; i < probe.samples.length; i++) _buildMoistureSampleCard(probe, i)]),
         ],
       ],
     );
@@ -2602,7 +2602,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
             ),
           ),
-          for (int i = 0; i < probe.samples.length; i++) _buildDimensionsCard(probe, i),
+          _responsiveRows([for (int i = 0; i < probe.samples.length; i++) _buildDimensionsCard(probe, i)]),
         ],
       ],
     );
@@ -2687,7 +2687,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
             ),
           ),
-          for (int i = 0; i < probe.samples.length; i++) _buildWaterDensityCard(probe, i),
+          _responsiveRows([for (int i = 0; i < probe.samples.length; i++) _buildWaterDensityCard(probe, i)]),
         ],
       ],
     );
