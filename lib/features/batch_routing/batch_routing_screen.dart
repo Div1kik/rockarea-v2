@@ -2272,7 +2272,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     return ListView(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 28),
       children: [
-        for (int i = 0; i < _project.probes.length; i++) _buildProbeCard(i),
+        _responsiveRows([for (int i = 0; i < _project.probes.length; i++) _buildProbeCard(i)], minItemWidth: 760),
         const SizedBox(height: 6),
         Row(
           children: [
