@@ -3203,36 +3203,42 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             ),
           ),
           const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
-                  onPressed: () async {
-                    await _autoSaveSilently();
-                    if (context.mounted) {
-                      BatchRoutingStorage.exportSummaryCsv(context: context, project: _project);
-                    }
-                  },
-                  icon: const Icon(Icons.table_view, size: 16),
-                  label: const Text('В Excel (.csv)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                ),
+          Align(
+            alignment: Alignment.center,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 900),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
+                      onPressed: () async {
+                        await _autoSaveSilently();
+                        if (context.mounted) {
+                          BatchRoutingStorage.exportSummaryCsv(context: context, project: _project);
+                        }
+                      },
+                      icon: const Icon(Icons.table_view, size: 16),
+                      label: const Text('В Excel (.csv)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+                      onPressed: () async {
+                        await _autoSaveSilently();
+                        if (context.mounted) {
+                          BatchRoutingStorage.exportDesktopJson(context: context, project: _project);
+                        }
+                      },
+                      icon: const Icon(Icons.data_object, size: 16),
+                      label: const Text('Пакет ПК (.json)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
-                  onPressed: () async {
-                    await _autoSaveSilently();
-                    if (context.mounted) {
-                      BatchRoutingStorage.exportDesktopJson(context: context, project: _project);
-                    }
-                  },
-                  icon: const Icon(Icons.data_object, size: 16),
-                  label: const Text('Пакет ПК (.json)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                ),
-              ),
-            ],
+            ),
           ),
         ],
       ),
