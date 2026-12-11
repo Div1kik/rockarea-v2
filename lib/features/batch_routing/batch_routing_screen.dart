@@ -1425,10 +1425,17 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                     ),
                   ),
                 )
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 90),
-                  itemCount: _projects.length,
-                  itemBuilder: (context, idx) {
+              : LayoutBuilder(
+                  builder: (context, constraints) {
+                    final maxWidth = constraints.maxWidth >= 1000 ? 1100.0 : constraints.maxWidth;
+                    return Align(
+                      alignment: Alignment.topCenter,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: maxWidth),
+                        child: ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 90),
+                          itemCount: _projects.length,
+                          itemBuilder: (context, idx) {
                     final p = _projects[idx];
                     final totalSamples = p.probes.fold<int>(0, (acc, pr) => acc + pr.samples.length);
                     final checked = _selectedIds.contains(p.id);
@@ -1505,6 +1512,10 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                             ],
                           ),
                         ),
+                      ),
+                    );
+                  },
+                ),
                       ),
                     );
                   },
