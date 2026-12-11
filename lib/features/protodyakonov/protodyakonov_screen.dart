@@ -489,7 +489,11 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
           ),
         ],
       ),
-      body: ListView(
+      body: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1100),
+          child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
           Card(
@@ -643,6 +647,8 @@ class _ProtodyakonovEditorScreenState extends State<ProtodyakonovEditorScreen> {
             ),
           ),
         ],
+      )
+        ),
       ),
     );
   }

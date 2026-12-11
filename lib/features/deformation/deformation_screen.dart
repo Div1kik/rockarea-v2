@@ -726,7 +726,11 @@ class _DeformationEditorScreenState extends State<DeformationEditorScreen> {
           ),
         ],
       ),
-      body: ListView(
+      body: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1200),
+          child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
           if (_showLvdtGuide)
@@ -1092,6 +1096,8 @@ class _DeformationEditorScreenState extends State<DeformationEditorScreen> {
             ),
           ),
         ],
+      )
+        ),
       ),
     );
   }
@@ -1551,7 +1557,11 @@ class _CalibrationCompareScreenState extends State<CalibrationCompareScreen> {
           ),
         ],
       ),
-      body: ListView(
+      body: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1200),
+          child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 36),
         children: [
           Container(
@@ -1824,6 +1834,8 @@ class _CalibrationCompareScreenState extends State<CalibrationCompareScreen> {
             ),
           ),
         ],
+      )
+        ),
       ),
     );
   }
