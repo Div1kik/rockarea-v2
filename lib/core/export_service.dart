@@ -46,14 +46,30 @@ class ExportService {
         await file.writeAsBytes(bytes, flush: false);
         return file;
       }
-      final downloadDir = Directory('/storage/emulated/0/Download');
-      final file = File('${downloadDir.path}/$filename');
+      final candidates = <Directory>[
+        Directory('/storage/emulated/0/Documents/RockArea'),
+        Directory('/storage/emulated/0/Download/RockArea'),
+      ];
+      for (final dir in candidates) {
+        try {
+          if (!await dir.exists()) await dir.create(recursive: true);
+          final file = File('${dir.path}/$filename');
+          await file.writeAsBytes(bytes, flush: false);
+          return file;
+        } catch (_) {}
+      }
+      final fallback = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
+      final rockDir = Directory('${fallback.path}/RockArea');
+      if (!await rockDir.exists()) await rockDir.create(recursive: true);
+      final file = File('${rockDir.path}/$filename');
       await file.writeAsBytes(bytes, flush: false);
       return file;
     } catch (_) {
       if (_isDesktopPlatform) return null;
-      final appDir = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
-      final file = File('${appDir.path}/$filename');
+      final appDir = await getApplicationDocumentsDirectory();
+      final rockDir = Directory('${appDir.path}/RockArea');
+      if (!await rockDir.exists()) await rockDir.create(recursive: true);
+      final file = File('${rockDir.path}/$filename');
       await file.writeAsBytes(bytes, flush: false);
       return file;
     }

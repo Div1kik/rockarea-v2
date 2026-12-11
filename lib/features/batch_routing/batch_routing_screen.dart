@@ -687,17 +687,34 @@ class BatchRoutingStorage {
         return file;
       }
 
-      final downloadDir = Directory('/storage/emulated/0/Download');
-      if (!await downloadDir.exists()) {
-        await downloadDir.create(recursive: true);
+      // Android: сохраняем в доступную пользователю папку RockArea (видна в проводнике/галерее/Документах).
+      final candidates = <Directory>[
+        Directory('/storage/emulated/0/Documents/RockArea'),
+        Directory('/storage/emulated/0/Download/RockArea'),
+      ];
+      for (final dir in candidates) {
+        try {
+          if (!await dir.exists()) await dir.create(recursive: true);
+          final file = File('${dir.path}/$filename');
+          await file.writeAsBytes(bytes, flush: true);
+          return file;
+        } catch (_) {
+          // пробуем следующий путь
+        }
       }
-      final file = File('${downloadDir.path}/$filename');
+
+      final fallback = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
+      final rockDir = Directory('${fallback.path}/RockArea');
+      if (!await rockDir.exists()) await rockDir.create(recursive: true);
+      final file = File('${rockDir.path}/$filename');
       await file.writeAsBytes(bytes, flush: true);
       return file;
     } catch (_) {
       if (_isDesktopPlatform) return null;
-      final dir = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
-      final file = File('${dir.path}/$filename');
+      final dir = await getApplicationDocumentsDirectory();
+      final rockDir = Directory('${dir.path}/RockArea');
+      if (!await rockDir.exists()) await rockDir.create(recursive: true);
+      final file = File('${rockDir.path}/$filename');
       await file.writeAsBytes(bytes, flush: true);
       return file;
     }
@@ -2297,10 +2314,23 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
   }
 
   Future<Directory> _ensurePhotosDir() async {
-    final base = await getApplicationDocumentsDirectory();
-    final dir = Directory('${base.path}${Platform.pathSeparator}rockarea_photos${Platform.pathSeparator}${_safePhotoToken(_project.displayBatchName)}');
-    if (!await dir.exists()) {
-      await dir.create(recursive: true);
+    final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+    Directory dir;
+    if (!isDesktop) {
+      // Android: видимая папка (Документы) чтобы фото можно было открыть из проводника/галереи.
+      final visible = Directory('/storage/emulated/0/Documents/RockArea/Photos/${_safePhotoToken(_project.displayBatchName)}');
+      try {
+        if (!await visible.exists()) await visible.create(recursive: true);
+        dir = visible;
+      } catch (_) {
+        final base = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
+        dir = Directory('${base.path}${Platform.pathSeparator}RockArea${Platform.pathSeparator}Photos${Platform.pathSeparator}${_safePhotoToken(_project.displayBatchName)}');
+        if (!await dir.exists()) await dir.create(recursive: true);
+      }
+    } else {
+      final base = await getApplicationDocumentsDirectory();
+      dir = Directory('${base.path}${Platform.pathSeparator}RockArea${Platform.pathSeparator}Photos${Platform.pathSeparator}${_safePhotoToken(_project.displayBatchName)}');
+      if (!await dir.exists()) await dir.create(recursive: true);
     }
     return dir;
   }
@@ -2382,23 +2412,34 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
   Future<void> _showPhoto(String path, String title) async {
     if (!await File(path).exists()) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Файл фото не найден')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(backgroundColor: const Color(0xFFDC2626), content: Text('Фото не найдено:\n$path')));
       return;
     }
     if (!mounted) return;
     await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: Colors.white,
-        title: Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
-        content: ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: Image.file(File(path), fit: BoxFit.contain),
+      builder: (ctx) => Dialog(
+        insetPadding: const EdgeInsets.all(12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
+              child: Row(children: [Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.bold))), IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close))]),
+            ),
+            Flexible(child: InteractiveViewer(child: Image.file(File(path)))),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 2),
+              child: SelectableText(path, style: const TextStyle(fontSize: 10, color: Color(0xFF64748B))),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
+              child: Row(children: [
+                Expanded(child: OutlinedButton.icon(onPressed: () => Share.shareXFiles([XFile(path)], text: title), icon: const Icon(Icons.share_outlined, size: 16), label: const Text('Открыть/поделиться'))),
+              ]),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Закрыть')),
-          TextButton(onPressed: () => Share.shareXFiles([XFile(path)]), child: const Text('Поделиться')),
-        ],
       ),
     );
   }
@@ -2406,21 +2447,31 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
   Future<void> _exportPhotos() async {
     final files = <XFile>[];
     for (final probe in _project.probes) {
-      if (probe.photoPath != null && await File(probe.photoPath!).exists()) {
-        files.add(XFile(probe.photoPath!));
+      final pp = probe.photoPath;
+      if (pp != null && pp.isNotEmpty && await File(pp).exists()) {
+        files.add(XFile(pp));
       }
       for (final s in probe.samples) {
-        if (s.photoPath != null && await File(s.photoPath!).exists()) {
-          files.add(XFile(s.photoPath!));
+        final sp = s.photoPath;
+        if (sp != null && sp.isNotEmpty && await File(sp).exists()) {
+          files.add(XFile(sp));
         }
       }
     }
     if (files.isEmpty) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Нет сохранённых фото проб/образцов')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('В партии нет сохранённых фото.')));
       return;
     }
-    await Share.shareXFiles(files, text: 'Фото проб/образцов: ${_project.displayBatchName}');
+    final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+    if (isDesktop) {
+      final dir = await _ensurePhotosDir();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Фото сохранены в папке:\n${dir.path}')));
+      await BatchRoutingStorage._openExportLocation(files.first.path);
+      return;
+    }
+    await Share.shareXFiles(files, text: 'Фото RockArea: ${_project.displayBatchName}');
   }
 
   Future<void> _pickPhotoAreasForProbe(ProbeGroup probe) async {

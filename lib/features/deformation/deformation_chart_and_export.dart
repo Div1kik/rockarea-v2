@@ -51,14 +51,21 @@ class _DeformationChartCardState extends State<DeformationChartCard> {
           file = File(savePath);
           await file.writeAsBytes(pngBytes, flush: true);
         } else {
-          final downloadDir = Directory('/storage/emulated/0/Download');
-          file = File('${downloadDir.path}/$filename');
+          Directory? target;
+          for (final cand in [Directory('/storage/emulated/0/Documents/RockArea'), Directory('/storage/emulated/0/Download/RockArea')]) {
+            try { if (!await cand.exists()) await cand.create(recursive: true); target = cand; break; } catch (_) {}
+          }
+          target ??= Directory('${(await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory()).path}/RockArea');
+          if (!await target.exists()) await target.create(recursive: true);
+          file = File('${target.path}/$filename');
           await file.writeAsBytes(pngBytes, flush: true);
         }
       } catch (_) {
         if (isDesktop) return;
-        final dir = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
-        file = File('${dir.path}/$filename');
+        final dir = await getApplicationDocumentsDirectory();
+        final rockDir = Directory('${dir.path}/RockArea');
+        if (!await rockDir.exists()) await rockDir.create(recursive: true);
+        file = File('${rockDir.path}/$filename');
         await file.writeAsBytes(pngBytes, flush: true);
       }
 
@@ -439,14 +446,21 @@ class DeformationExportService {
         file = File(savePath);
         await file.writeAsBytes(bytes, flush: true);
       } else {
-        final downloadDir = Directory('/storage/emulated/0/Download');
-        file = File('${downloadDir.path}/$filename');
+        Directory? target;
+        for (final cand in [Directory('/storage/emulated/0/Documents/RockArea'), Directory('/storage/emulated/0/Download/RockArea')]) {
+          try { if (!await cand.exists()) await cand.create(recursive: true); target = cand; break; } catch (_) {}
+        }
+        target ??= Directory('${(await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory()).path}/RockArea');
+        if (!await target.exists()) await target.create(recursive: true);
+        file = File('${target.path}/$filename');
         await file.writeAsBytes(bytes, flush: true);
       }
     } catch (_) {
       if (isDesktop) return;
-      final dir = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
-      file = File('${dir.path}/$filename');
+      final dir = await getApplicationDocumentsDirectory();
+      final rockDir = Directory('${dir.path}/RockArea');
+      if (!await rockDir.exists()) await rockDir.create(recursive: true);
+      file = File('${rockDir.path}/$filename');
       await file.writeAsBytes(bytes, flush: true);
     }
 
