@@ -2803,37 +2803,46 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                 ),
               ],
             ),
-            for (final s in probe.samples) _buildPressRow(probe, s),
+            _responsiveRows([for (final s in probe.samples) _buildPressRow(probe, s)]),
             const SizedBox(height: 6),
           ],
         ],
         if (usProbes.isNotEmpty) ...[
           const Text('УЛЬТРАЗВУК (tp, ts, мкс)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF059669))),
           const SizedBox(height: 4),
-          for (final probe in usProbes)
-            for (final s in probe.samples) _buildUsRow(probe, s),
+          _responsiveRows([
+            for (final probe in usProbes)
+              for (final s in probe.samples) _buildUsRow(probe, s),
+          ]),
           const SizedBox(height: 10),
         ],
         if (protoProbes.isNotEmpty) ...[
           const Text('ПРОТОДЬЯКОНОВ (ВЫСОТА l И УДАРЫ n)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFFEA580C))),
           const SizedBox(height: 4),
-          for (final probe in protoProbes)
-            for (final s in probe.samples) _buildProtoRow(probe, s),
+          _responsiveRows([
+            for (final probe in protoProbes)
+              for (final s in probe.samples) _buildProtoRow(probe, s),
+          ]),
 
           const SizedBox(height: 10),
         ],
         if (shearProbes.isNotEmpty) ...[
           const Text('Срез со сжатием (угол, кН) / ГОСТ 21153.5-88', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF7C3AED))),
           const SizedBox(height: 4),
-          for (final probe in shearProbes)
-            for (final s in probe.samples) _buildShearRow(probe, s),
+          _responsiveRows([
+            for (final probe in shearProbes)
+              for (final s in probe.samples) _buildShearRow(probe, s),
+          ]),
           const SizedBox(height: 10),
         ],
         if (triaxialProbes.isNotEmpty) ...[
           const Text('Трёхосное сжатие (боковая/вертикальная, кН) / ГОСТ 21153.3-85', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0F766E))),
           const SizedBox(height: 4),
-          for (final probe in triaxialProbes)
-            for (final s in probe.samples) _buildTriaxialRow(probe, s),        ],
+          _responsiveRows([
+            for (final probe in triaxialProbes)
+              for (final s in probe.samples) _buildTriaxialRow(probe, s),
+          ]),
+        ],
         if (pressProbes.isEmpty && usProbes.isEmpty && protoProbes.isEmpty && shearProbes.isEmpty && triaxialProbes.isEmpty)
           const Padding(
             padding: EdgeInsets.all(24),
@@ -2844,6 +2853,30 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             ),
           ),
       ],
+    );
+  }
+
+  Widget _responsiveRows(List<Widget> children, {double minItemWidth = 560}) {
+    if (children.isEmpty) return const SizedBox.shrink();
+    return LayoutBuilder(
+      builder: (context, c) {
+        final twoCols = c.maxWidth >= (minItemWidth * 2);
+        if (!twoCols) return Column(children: children);
+        final rows = <Widget>[];
+        for (int i = 0; i < children.length; i += 2) {
+          rows.add(
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: children[i]),
+                const SizedBox(width: 8),
+                Expanded(child: i + 1 < children.length ? children[i + 1] : const SizedBox.shrink()),
+              ],
+            ),
+          );
+        }
+        return Column(children: rows);
+      },
     );
   }
 
