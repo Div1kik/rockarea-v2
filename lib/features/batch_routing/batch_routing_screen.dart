@@ -896,19 +896,21 @@ class BatchRoutingStorage {
     return sb.toString();
   }
 
-  static Map<String, dynamic> analyzeDelimited(String raw) {
+  static Map<String, dynamic> analyzeDelimited(String raw, {bool? hasHeaderOverride}) {
     final normalized = raw.replaceFirst('\uFEFF', '').replaceAll('\r\n', '\n').replaceAll('\r', '\n');
     final lines = normalized.split('\n').where((l) => l.trim().isNotEmpty).toList();
     final sep = _detectCsvSeparator(normalized);
     if (lines.isEmpty) {
-      return {'sep': sep, 'headers': <String>[], 'hasHeader': false, 'rows': <List<String>>[]};
+      return {'sep': sep, 'headers': <String>[], 'hasHeader': false, 'rows': <List<String>>[], 'allRows': <List<String>>[]};
     }
     final headerCells = parseDelimitedLine(lines.first, sep);
     final headers = headerCells.map((h) => h.trim()).toList();
-    final hasHeader = _looksLikeHeader(headers);
+    final detectedHasHeader = _looksLikeHeader(headers);
+    final hasHeader = hasHeaderOverride ?? detectedHasHeader;
     final dataLines = (hasHeader ? lines.skip(1) : lines).take(200).toList();
     final rows = dataLines.map((l) => parseDelimitedLine(l, sep)).toList();
-    return {'sep': sep, 'headers': headers, 'hasHeader': hasHeader, 'rows': rows};
+    final allRows = lines.map((l) => parseDelimitedLine(l, sep)).toList();
+    return {'sep': sep, 'headers': headers, 'hasHeader': hasHeader, 'detectedHasHeader': detectedHasHeader, 'rows': rows, 'allRows': allRows};
   }
 
   static List<String> parseDelimitedLine(String line, String sep) {
@@ -980,7 +982,7 @@ class BatchRoutingStorage {
     };
   }
 
-  static List<BatchRoutingProject> parseCsvContent(String raw, {String fallbackTitle = 'Импорт CSV', Map<String, int>? columnMapping}) {
+  static List<BatchRoutingProject> parseCsvContent(String raw, {String fallbackTitle = 'Импорт CSV', Map<String, int>? columnMapping, bool? hasHeaderOverride}) {
     final normalized = raw.replaceFirst('\uFEFF', '').replaceAll('\r\n', '\n').replaceAll('\r', '\n');
     final lines = normalized.split('\n').where((l) => l.trim().isNotEmpty).toList();
     if (lines.isEmpty) return [];
@@ -988,7 +990,7 @@ class BatchRoutingStorage {
     final sep = _detectCsvSeparator(normalized);
     final headerCells = parseDelimitedLine(lines.first, sep);
     final headers = headerCells.map((h) => h.trim().toLowerCase()).toList();
-    final hasHeader = _looksLikeHeader(headers);
+    final hasHeader = hasHeaderOverride ?? _looksLikeHeader(headers);
     final dataLines = hasHeader ? lines.skip(1) : lines;
 
     final mapping = <String, int>{..._autoDetectCsvMapping(headers, hasHeader), if (columnMapping != null) ...columnMapping};
@@ -1300,6 +1302,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
           content,
           fallbackTitle: (prepared['title'] as String?)?.trim().isNotEmpty == true ? (prepared['title'] as String).trim() : baseName,
           columnMapping: (prepared['mapping'] as Map<String, int>),
+          hasHeaderOverride: prepared['hasHeader'] as bool?,
         );
       }
 
@@ -1338,10 +1341,10 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
     required String content,
     required String fallbackTitle,
   }) async {
-    final analysis = BatchRoutingStorage.analyzeDelimited(content);
-    final headers = (analysis['headers'] as List<String>);
-    final hasHeader = analysis['hasHeader'] as bool;
-    final rows = (analysis['rows'] as List<List<String>>);
+    Map<String, dynamic> analysis = BatchRoutingStorage.analyzeDelimited(content);
+    List<String> headers = (analysis['headers'] as List<String>);
+    bool hasHeader = analysis['hasHeader'] as bool;
+    List<List<String>> rows = (analysis['rows'] as List<List<String>>);
     final sep = analysis['sep'] as String;
     final mapping = <String, int>{...BatchRoutingStorage._autoDetectCsvMapping(headers.map((e) => e.toLowerCase()).toList(), hasHeader)};
     final titleCtrl = TextEditingController(text: fallbackTitle);
@@ -1391,8 +1394,30 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Разделитель: ${sep == '\t' ? 'TAB' : sep} • Строк данных: ${rows.length} • ${hasHeader ? 'заголовок найден' : 'заголовок не найден'}',
+                  Text('Разделитель: ${sep == '\t' ? 'TAB' : sep} • Строк данных: ${rows.length} • ${hasHeader ? 'первая строка — заголовок' : 'заголовок не используется'}',
                       style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Checkbox(
+                        value: hasHeader,
+                        onChanged: (v) {
+                          setLocal(() {
+                            hasHeader = v ?? false;
+                            analysis = BatchRoutingStorage.analyzeDelimited(content, hasHeaderOverride: hasHeader);
+                            headers = (analysis['headers'] as List<String>);
+                            rows = (analysis['rows'] as List<List<String>>);
+                            final auto = BatchRoutingStorage._autoDetectCsvMapping(headers.map((e) => e.toLowerCase()).toList(), hasHeader);
+                            for (final e in auto.entries) {
+                              final cur = mapping[e.key] ?? -1;
+                              if (cur < 0) mapping[e.key] = e.value;
+                            }
+                          });
+                        },
+                      ),
+                      const Expanded(child: Text('Первая строка содержит заголовки колонок', style: TextStyle(fontSize: 12))),
+                    ],
+                  ),
                   const SizedBox(height: 8),
                   TextField(
                     controller: titleCtrl,
@@ -1454,7 +1479,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
-              onPressed: () => Navigator.pop(ctx, {'mapping': mapping, 'title': titleCtrl.text}),
+              onPressed: () => Navigator.pop(ctx, {'mapping': mapping, 'title': titleCtrl.text, 'hasHeader': hasHeader}),
               child: const Text('Импортировать'),
             ),
           ],
