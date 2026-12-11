@@ -978,6 +978,10 @@ class BatchRoutingStorage {
       'load': idx(['нагруз', 'p, кн', 'load'], hasHeader ? -1 : 15),
       'vp': idx(['vp', 'скорост'], hasHeader ? -1 : 17),
       'protoLn': idx(['l/n', 'протод'], hasHeader ? -1 : 18),
+      'shearAngle': idx(['угол', 'срез', 'shear angle'], -1),
+      'shearLoad': idx(['нагрузка срез', 'срез кн', 'shear load'], -1),
+      'triaxialLateral': idx(['боков', 'латерал', 'sigma3', 'lateral'], -1),
+      'triaxialVertical': idx(['вертик', 'осев', 'sigma1', 'vertical', 'axial'], -1),
       'time': idx(['врем', 'дата', 'time', 'date'], -1),
     };
   }
@@ -1011,6 +1015,10 @@ class BatchRoutingStorage {
     final iLoad = mapping['load'] ?? -1;
     final iVp = mapping['vp'] ?? -1;
     final iProtoLn = mapping['protoLn'] ?? -1;
+    final iShearAngle = mapping['shearAngle'] ?? -1;
+    final iShearLoad = mapping['shearLoad'] ?? -1;
+    final iTriaxialLateral = mapping['triaxialLateral'] ?? -1;
+    final iTriaxialVertical = mapping['triaxialVertical'] ?? -1;
     final iTime = mapping['time'] ?? -1;
     String cell(List<String> cols, int idx) => (idx >= 0 && idx < cols.length) ? cols[idx].trim() : '';
 
@@ -1072,6 +1080,10 @@ class BatchRoutingStorage {
       final loadKn = _parseNum(cell(cols, iLoad));
       final vp = _parseNum(cell(cols, iVp));
       final protoLn = _parseNum(cell(cols, iProtoLn));
+      final shearAngle = _parseNum(cell(cols, iShearAngle));
+      final shearLoad = _parseNum(cell(cols, iShearLoad));
+      final triaxialLateral = _parseNum(cell(cols, iTriaxialLateral));
+      final triaxialVertical = _parseNum(cell(cols, iTriaxialVertical));
       final recordedAt = cell(cols, iTime);
 
       if (massBefore != null || massAfter != null) probe.routes.add(TestRouteType.moisture);
@@ -1080,6 +1092,8 @@ class BatchRoutingStorage {
       if (loadKn != null || splitArea != null) probe.routes.add(TestRouteType.press);
       if (vp != null) probe.routes.add(TestRouteType.ultrasonic);
       if (protoLn != null) probe.routes.add(TestRouteType.protodyakonov);
+      if (shearAngle != null || shearLoad != null) probe.routes.add(TestRouteType.shearCompression);
+      if (triaxialLateral != null || triaxialVertical != null) probe.routes.add(TestRouteType.triaxialCompression);
 
       double? tpUs;
       if (vp != null && vp > 0 && height != null && height > 0) {
@@ -1103,6 +1117,10 @@ class BatchRoutingStorage {
         tpUs: tpUs,
         dustHeightMm: protoLn,
         dropsN: protoLn != null ? 1 : null,
+        shearAngleDeg: shearAngle,
+        shearLoadKn: shearLoad,
+        triaxialLateralLoadKn: triaxialLateral,
+        triaxialVerticalLoadKn: triaxialVertical,
       );
       probe.samples.add(sample);
       probe.plannedCount = probe.samples.length;
@@ -1366,6 +1384,10 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
       {'key': 'load', 'label': 'Нагрузка, кН'},
       {'key': 'vp', 'label': 'Vp / скорость'},
       {'key': 'protoLn', 'label': 'Протодьяконов l/n'},
+      {'key': 'shearAngle', 'label': 'Угол среза, град'},
+      {'key': 'shearLoad', 'label': 'Нагрузка среза, кН'},
+      {'key': 'triaxialLateral', 'label': 'Боковая нагрузка (трёхосное), кН'},
+      {'key': 'triaxialVertical', 'label': 'Вертикальная нагрузка (трёхосное), кН'},
       {'key': 'time', 'label': 'Дата/время'},
     ];
 
