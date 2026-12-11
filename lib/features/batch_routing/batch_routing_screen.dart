@@ -2168,74 +2168,90 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             ],
           ),
         ),
-        body: Column(
-          children: [
-            if (!_headerCollapsed) ...[
-              Container(
-                color: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                child: Row(
-                  children: [
-                    Expanded(
-                      flex: 2,
-                      child: TextField(
-                        controller: _titleCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Название партии',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                          contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        body: LayoutBuilder(
+          builder: (context, constraints) {
+            final wide = constraints.maxWidth >= 1100;
+            final maxWidth = wide ? 1500.0 : 980.0;
+            final hPad = wide ? 12.0 : 0.0;
+            return Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: maxWidth),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: hPad),
+                  child: Column(
+                    children: [
+                      if (!_headerCollapsed) ...[
+                        Container(
+                          color: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                flex: 2,
+                                child: TextField(
+                                  controller: _titleCtrl,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Название партии',
+                                    border: OutlineInputBorder(),
+                                    isDense: true,
+                                    contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                  ),
+                                  onChanged: (_) {
+                                    setState(() {});
+                                    _autoSaveSilently();
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                flex: 2,
+                                child: DropdownButtonFormField<String>(
+                                  value: _project.lithotypeId,
+                                  isExpanded: true,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Литотип',
+                                    border: OutlineInputBorder(),
+                                    isDense: true,
+                                    contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                  ),
+                                  items: LithotypeDatabase.profiles
+                                      .map((p) => DropdownMenuItem(
+                                            value: p.id,
+                                            child: Text(p.name.split('/').first.trim(), overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                                          ))
+                                      .toList(),
+                                  onChanged: (v) {
+                                    if (v != null) {
+                                      _mutateAndAutoSave(() => _project.lithotypeId = v);
+                                    }
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                        onChanged: (_) {
-                          setState(() {});
-                          _autoSaveSilently();
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      flex: 2,
-                      child: DropdownButtonFormField<String>(
-                        value: _project.lithotypeId,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Порода',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                          contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        const Divider(height: 1, color: Color(0xFFE2E8F0)),
+                      ],
+                      Expanded(
+                        child: TabBarView(
+                          controller: _tabCtrl,
+                          children: [
+                            _buildProbesAndRoutingTab(),
+                            _buildMoistureTab(),
+                            _buildDimensionsTab(),
+                            _buildWaterDensityTab(),
+                            _buildTestsTab(),
+                            _buildSummaryTab(),
+                          ],
                         ),
-                        items: LithotypeDatabase.profiles
-                            .map((p) => DropdownMenuItem(
-                                  value: p.id,
-                                  child: Text(p.name.split('/').first.trim(), overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
-                                ))
-                            .toList(),
-                        onChanged: (v) {
-                          if (v != null) {
-                            _mutateAndAutoSave(() => _project.lithotypeId = v);
-                          }
-                        },
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-              const Divider(height: 1, color: Color(0xFFE2E8F0)),
-            ],
-            Expanded(
-              child: TabBarView(
-                controller: _tabCtrl,
-                children: [
-                  _buildProbesAndRoutingTab(),
-                  _buildMoistureTab(),
-                  _buildDimensionsTab(),
-                  _buildWaterDensityTab(),
-                  _buildTestsTab(),
-                  _buildSummaryTab(),
-                ],
-              ),
-            ),
-          ],
+            );
+          },
         ),
       ),
     );
