@@ -933,7 +933,9 @@ class BatchRoutingStorage {
       final cells = row.map((c) => _cellValueToString(c?.value)).toList();
       // trim trailing empty cells
       var end = cells.length;
-      while (end > 0 && cells[end - 1].trim().isEmpty) end--;
+      while (end > 0 && cells[end - 1].trim().isEmpty) {
+        end--;
+      }
       if (end == 0) continue;
       final trimmed = cells.take(end).map((v) => v.replaceAll('\t', ' ').replaceAll('\n', ' ')).join('\t');
       buf.writeln(trimmed);
@@ -1376,6 +1378,8 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
       final baseName = picked.files.first.name.replaceAll(RegExp(r'\.(json|csv|tsv|txt|xlsx)$', caseSensitive: false), '');
 
       List<BatchRoutingProject> imported = [];
+      String? importMode;
+      String? targetProjectId;
       if (ext == 'json') {
         final content = BatchRoutingStorage.decodeCustomerText(bytes);
         imported = BatchRoutingStorage.parseJsonContent(content);
@@ -1427,6 +1431,38 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
           columnMapping: (prepared['mapping'] as Map<String, int>),
           hasHeaderOverride: prepared['hasHeader'] as bool?,
         );
+        importMode = prepared['mode'] as String?;
+        targetProjectId = prepared['targetProjectId'] as String?;
+      }
+
+      // Общий режим: добавить в существующую партию (для JSON/CSV/XLSX/TSV)
+      if (importMode == 'existing' && targetProjectId != null && targetProjectId.isNotEmpty) {
+        final existing = await BatchRoutingStorage.getProjects();
+        BatchRoutingProject? target;
+        for (final p in existing) {
+          if (p.id == targetProjectId) { target = p; break; }
+        }
+        if (target == null) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(backgroundColor: Color(0xFFDC2626), content: Text('Выбранная партия не найдена. Импорт отменён.')));
+          }
+          return;
+        }
+        for (final src in imported) {
+          for (final probe in src.probes) {
+            target.probes.add(probe);
+          }
+        }
+        await BatchRoutingStorage.saveProject(target);
+        await _load();
+        final probesCount = imported.fold<int>(0, (sum, p) => sum + p.probes.length);
+        final samplesCount = imported.fold<int>(0, (sum, p) => sum + p.probes.fold<int>(0, (s2, pr) => s2 + pr.samples.length));
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(backgroundColor: const Color(0xFF059669), content: Text('Добавлено в партию "${target.displayBatchName}": проб $probesCount, образцов $samplesCount')),
+          );
+        }
+        return;
       }
 
       if (imported.isEmpty) {
@@ -1473,6 +1509,9 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
     List<List<String>> rows = (analysis['rows'] as List<List<String>>);
     final sep = analysis['sep'] as String;
     final mapping = <String, int>{...BatchRoutingStorage._autoDetectCsvMapping(headers.map((e) => e.toLowerCase()).toList(), hasHeader)};
+    final existingProjects = await BatchRoutingStorage.getProjects();
+    String importMode = 'new'; // new | existing
+    String? targetProjectId = existingProjects.isNotEmpty ? existingProjects.first.id : null;
     final titleCtrl = TextEditingController(text: fallbackTitle);
 
     final fields = <Map<String, String>>[
@@ -1510,6 +1549,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
       ...rows.map((r) => r.length),
     ].fold<int>(0, (a, b) => a > b ? a : b);
 
+    if (!mounted) return null;
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -1551,14 +1591,50 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  TextField(
-                    controller: titleCtrl,
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    value: importMode,
                     decoration: const InputDecoration(
-                      labelText: 'Название партии (для импорта)',
+                      labelText: 'Куда импортировать',
                       border: OutlineInputBorder(),
                       isDense: true,
                     ),
+                    items: [
+                      const DropdownMenuItem(value: 'new', child: Text('Создать новую партию')),
+                      DropdownMenuItem(
+                        value: 'existing',
+                        enabled: existingProjects.isNotEmpty,
+                        child: Text(existingProjects.isNotEmpty ? 'Добавить в существующую партию' : 'Добавить в существующую партию (нет партий)'),
+                      ),
+                    ],
+                    onChanged: (v) => setLocal(() => importMode = v ?? 'new'),
                   ),
+                  const SizedBox(height: 8),
+                  if (importMode == 'existing')
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: DropdownButtonFormField<String>(
+                        value: targetProjectId,
+                        decoration: const InputDecoration(
+                          labelText: 'Выберите партию',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        items: existingProjects
+                            .map((p) => DropdownMenuItem<String>(value: p.id, child: Text('${p.displayBatchName} (${p.date})', overflow: TextOverflow.ellipsis)))
+                            .toList(),
+                        onChanged: (v) => setLocal(() => targetProjectId = v),
+                      ),
+                    ),
+                  if (importMode == 'new')
+                    TextField(
+                      controller: titleCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Название новой партии',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
                   const SizedBox(height: 10),
                   const Text('Сопоставление колонок', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF334155))),
                   const SizedBox(height: 6),
@@ -1612,7 +1688,19 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
-              onPressed: () => Navigator.pop(ctx, {'mapping': mapping, 'title': titleCtrl.text, 'hasHeader': hasHeader}),
+              onPressed: () {
+                if (importMode == 'existing' && (targetProjectId == null || targetProjectId!.isEmpty)) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Выберите партию для добавления данных.')));
+                  return;
+                }
+                Navigator.pop(ctx, {
+                  'mapping': mapping,
+                  'title': titleCtrl.text,
+                  'hasHeader': hasHeader,
+                  'mode': importMode,
+                  'targetProjectId': targetProjectId,
+                });
+              },
               child: const Text('Импортировать'),
             ),
           ],
