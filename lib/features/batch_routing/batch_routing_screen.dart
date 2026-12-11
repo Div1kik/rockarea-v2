@@ -853,53 +853,97 @@ class BatchRoutingStorage {
     return 'unknown_rock';
   }
 
+  static String _detectCsvSeparator(String text) {
+    final lines = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n').where((l) => l.trim().isNotEmpty).take(10).toList();
+    String best = ';';
+    int bestScore = -1;
+    for (final cand in [';', '\t', ',']) {
+      final score = lines.fold<int>(0, (sum, l) => sum + cand.allMatches(l).length);
+      if (score > bestScore) {
+        bestScore = score;
+        best = cand;
+      }
+    }
+    return best;
+  }
+
+  static List<String> parseDelimitedLine(String line, String sep) {
+    final out = <String>[];
+    final buf = StringBuffer();
+    bool inQuotes = false;
+    for (int i = 0; i < line.length; i++) {
+      final ch = line[i];
+      if (ch == '"') {
+        final nextIsQuote = i + 1 < line.length && line[i + 1] == '"';
+        if (inQuotes && nextIsQuote) {
+          buf.write('"');
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+        continue;
+      }
+      if (ch == sep && !inQuotes) {
+        out.add(buf.toString().trim());
+        buf.clear();
+        continue;
+      }
+      buf.write(ch);
+    }
+    out.add(buf.toString().trim());
+    return out;
+  }
+
+  static bool _looksLikeHeader(List<String> headers) {
+    final h = headers.map((e) => e.toLowerCase()).join(' ');
+    const keys = ['парт', 'проб', 'образ', 'мас', 'влаг', 'диам', 'высот', 'нагруз', 'плотн', 'литот', 'сост', 'batch', 'probe', 'sample', 'mass', 'load', 'diam', 'height'];
+    return keys.any(h.contains);
+  }
+
+  static int _idxColByHeaders(List<String> headers, List<String> keys) {
+    for (int i = 0; i < headers.length; i++) {
+      final h = headers[i].toLowerCase();
+      for (final k in keys) {
+        if (h.contains(k)) return i;
+      }
+    }
+    return -1;
+  }
+
   static List<BatchRoutingProject> parseCsvContent(String raw, {String fallbackTitle = 'Импорт CSV'}) {
     final normalized = raw.replaceFirst('\uFEFF', '').replaceAll('\r\n', '\n').replaceAll('\r', '\n');
     final lines = normalized.split('\n').where((l) => l.trim().isNotEmpty).toList();
     if (lines.isEmpty) return [];
 
-    String sep = ';';
-    for (final line in lines) {
-      if (line.contains(';') || line.contains(',')) {
-        final semiCount = ';'.allMatches(line).length;
-        final commaCount = ','.allMatches(line).length;
-        sep = semiCount >= commaCount ? ';' : ',';
-        break;
-      }
-    }
-
-    final headers = lines.first.split(sep).map((h) => h.trim().toLowerCase()).toList();
-    final hasHeader = headers.any((h) => h.contains('парти') || h.contains('проб') || h.contains('образец'));
+    final sep = _detectCsvSeparator(normalized);
+    final headerCells = parseDelimitedLine(lines.first, sep);
+    final headers = headerCells.map((h) => h.trim().toLowerCase()).toList();
+    final hasHeader = _looksLikeHeader(headers);
     final dataLines = hasHeader ? lines.skip(1) : lines;
 
     int idxCol(List<String> keys, int fallback) {
       if (!hasHeader) return fallback;
-      for (int i = 0; i < headers.length; i++) {
-        for (final k in keys) {
-          if (headers[i].contains(k)) return i;
-        }
-      }
-      return -1;
+      final i = _idxColByHeaders(headers, keys);
+      return i;
     }
 
-    final iBatch = idxCol(['парти'], 0);
-    final iLitho = idxCol(['пород'], 1);
-    final iProbe = idxCol(['шифр', 'проб'], hasHeader ? -1 : 1);
-    final iSample = idxCol(['образец', 'обр'], hasHeader ? -1 : 2);
-    final iCond = idxCol(['сост'], hasHeader ? -1 : 3);
-    final iMassBefore = idxCol(['m до', 'до, г'], hasHeader ? -1 : 4);
-    final iMassAfter = idxCol(['m после', 'после, г'], hasHeader ? -1 : 5);
-    final iDiam = idxCol(['диаметр', 'd, мм'], hasHeader ? -1 : 7);
-    final iHeight = idxCol(['высота', 'h, мм'], hasHeader ? -1 : 8);
-    final iMassSample = idxCol(['m обр', 'обр., г'], hasHeader ? -1 : 10);
-    final iMassWater = idxCol(['m в воде', 'воде, г'], hasHeader ? -1 : 11);
-    final iSplitArea = idxCol(['площадь', 'раскол'], hasHeader ? -1 : 13);
-    final iPressKind = idxCol(['метод'], hasHeader ? -1 : 14);
-    final iLoad = idxCol(['нагрузк', 'p, кн'], hasHeader ? -1 : 15);
-    final iVp = idxCol(['vp'], hasHeader ? -1 : 17);
-    final iProtoLn = idxCol(['протод', 'l/n'], hasHeader ? -1 : 18);
-    final iTime = idxCol(['дата', 'время'], -1);
-
+    final iBatch = idxCol(['парт', 'batch'], 0);
+    final iLitho = idxCol(['литот', 'порода', 'litho', 'rock'], 1);
+    final iProbe = idxCol(['шифр', 'проб', 'probe'], hasHeader ? -1 : 1);
+    final iSample = idxCol(['образ', 'обр', 'sample'], hasHeader ? -1 : 2);
+    final iCond = idxCol(['сост', 'cond', 'state'], hasHeader ? -1 : 3);
+    final iMassBefore = idxCol(['m до', 'до, г', 'mass before', 'before'], hasHeader ? -1 : 4);
+    final iMassAfter = idxCol(['m после', 'после, г', 'mass after', 'after', 'm сух'], hasHeader ? -1 : 5);
+    final iDiam = idxCol(['диамет', 'd, мм', 'diam'], hasHeader ? -1 : 7);
+    final iHeight = idxCol(['высот', 'h, мм', 'height'], hasHeader ? -1 : 8);
+    final iMassSample = idxCol(['m обр', 'обр., г', 'sample mass'], hasHeader ? -1 : 10);
+    final iMassWater = idxCol(['m в воде', 'в воде', 'water mass'], hasHeader ? -1 : 11);
+    final iSplitArea = idxCol(['площад', 'раскол', 'split area', 'area'], hasHeader ? -1 : 13);
+    final iPressKind = idxCol(['тип испыт', 'press kind', 'kind'], hasHeader ? -1 : 14);
+    final iLoad = idxCol(['нагруз', 'p, кн', 'load'], hasHeader ? -1 : 15);
+    final iVp = idxCol(['vp', 'скорост'], hasHeader ? -1 : 17);
+    final iProtoLn = idxCol(['l/n', 'протод'], hasHeader ? -1 : 18);
+    final iTime = idxCol(['врем', 'дата', 'time', 'date'], -1);
     String cell(List<String> cols, int idx) => (idx >= 0 && idx < cols.length) ? cols[idx].trim() : '';
 
     final Map<String, BatchRoutingProject> projectsMap = {};
@@ -908,7 +952,7 @@ class BatchRoutingStorage {
 
     for (final line in dataLines) {
       if (line.toLowerCase().startsWith('сводная таблица')) continue;
-      final cols = line.split(sep);
+      final cols = parseDelimitedLine(line, sep);
       final batchNameRaw = cell(cols, iBatch);
       final batchKey = batchNameRaw.isNotEmpty ? batchNameRaw : fallbackTitle;
 
@@ -1168,7 +1212,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
     try {
       final picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['json', 'csv'],
+        allowedExtensions: ['json', 'csv', 'tsv', 'txt'],
       );
       if (picked == null || picked.files.isEmpty) return;
       final path = picked.files.first.path;
