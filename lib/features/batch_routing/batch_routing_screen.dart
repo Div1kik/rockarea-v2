@@ -1338,11 +1338,14 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
       }
       await _load();
 
+      final probesCount = imported.fold<int>(0, (sum, p) => sum + p.probes.length);
+      final samplesCount = imported.fold<int>(0, (sum, p) => sum + p.probes.fold<int>(0, (s2, pr) => s2 + pr.samples.length));
+
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: const Color(0xFF059669),
-            content: Text('Импортировано партий: ${imported.length}'),
+            content: Text('Импортировано партий: ${imported.length} • проб: $probesCount • образцов: $samplesCount'),
           ),
         );
       }
