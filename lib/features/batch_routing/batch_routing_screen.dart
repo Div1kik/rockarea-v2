@@ -867,6 +867,50 @@ class BatchRoutingStorage {
     return best;
   }
 
+  static String decodeCustomerText(List<int> bytes) {
+    try {
+      return utf8.decode(bytes);
+    } catch (_) {
+      return _decodeCp1251(bytes);
+    }
+  }
+
+  static String _decodeCp1251(List<int> bytes) {
+    const high = <int>[
+      0x0402,0x0403,0x201A,0x0453,0x201E,0x2026,0x2020,0x2021,0x20AC,0x2030,0x0409,0x2039,0x040A,0x040C,0x040B,0x040F,
+      0x0452,0x2018,0x2019,0x201C,0x201D,0x2022,0x2013,0x2014,0x00A0,0x2122,0x0459,0x203A,0x045A,0x045C,0x045B,0x045F,
+      0x00A0,0x040E,0x045E,0x0408,0x00A4,0x0490,0x00A6,0x00A7,0x0401,0x00A9,0x0404,0x00AB,0x00AC,0x00AD,0x00AE,0x0407,
+      0x00B0,0x00B1,0x0406,0x0456,0x0491,0x00B5,0x00B6,0x00B7,0x0451,0x2116,0x0454,0x00BB,0x0458,0x0405,0x0455,0x0457,
+    ];
+    final sb = StringBuffer();
+    for (final b in bytes) {
+      final v = b & 0xFF;
+      if (v < 0x80) {
+        sb.writeCharCode(v);
+      } else if (v >= 0xC0) {
+        sb.writeCharCode(0x0410 + (v - 0xC0));
+      } else {
+        sb.writeCharCode(high[v - 0x80]);
+      }
+    }
+    return sb.toString();
+  }
+
+  static Map<String, dynamic> analyzeDelimited(String raw) {
+    final normalized = raw.replaceFirst('\uFEFF', '').replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    final lines = normalized.split('\n').where((l) => l.trim().isNotEmpty).toList();
+    final sep = _detectCsvSeparator(normalized);
+    if (lines.isEmpty) {
+      return {'sep': sep, 'headers': <String>[], 'hasHeader': false, 'rows': <List<String>>[]};
+    }
+    final headerCells = parseDelimitedLine(lines.first, sep);
+    final headers = headerCells.map((h) => h.trim()).toList();
+    final hasHeader = _looksLikeHeader(headers);
+    final dataLines = (hasHeader ? lines.skip(1) : lines).take(200).toList();
+    final rows = dataLines.map((l) => parseDelimitedLine(l, sep)).toList();
+    return {'sep': sep, 'headers': headers, 'hasHeader': hasHeader, 'rows': rows};
+  }
+
   static List<String> parseDelimitedLine(String line, String sep) {
     final out = <String>[];
     final buf = StringBuffer();
@@ -910,7 +954,33 @@ class BatchRoutingStorage {
     return -1;
   }
 
-  static List<BatchRoutingProject> parseCsvContent(String raw, {String fallbackTitle = 'Импорт CSV'}) {
+  static Map<String, int> _autoDetectCsvMapping(List<String> headers, bool hasHeader) {
+    int idx(List<String> keys, int fallback) {
+      if (!hasHeader) return fallback;
+      return _idxColByHeaders(headers, keys);
+    }
+    return {
+      'batch': idx(['парт', 'batch'], 0),
+      'lithotype': idx(['литот', 'порода', 'litho', 'rock'], 1),
+      'probe': idx(['шифр', 'проб', 'probe'], hasHeader ? -1 : 1),
+      'sample': idx(['образ', 'обр', 'sample'], hasHeader ? -1 : 2),
+      'condition': idx(['сост', 'cond', 'state'], hasHeader ? -1 : 3),
+      'massBefore': idx(['m до', 'до, г', 'mass before', 'before'], hasHeader ? -1 : 4),
+      'massAfter': idx(['m после', 'после, г', 'mass after', 'after', 'm сух'], hasHeader ? -1 : 5),
+      'diameter': idx(['диамет', 'd, мм', 'diam'], hasHeader ? -1 : 7),
+      'height': idx(['высот', 'h, мм', 'height'], hasHeader ? -1 : 8),
+      'sampleMass': idx(['m обр', 'обр., г', 'sample mass'], hasHeader ? -1 : 10),
+      'inWaterMass': idx(['m в воде', 'в воде', 'water mass'], hasHeader ? -1 : 11),
+      'splitArea': idx(['площад', 'раскол', 'split area', 'area'], hasHeader ? -1 : 13),
+      'pressKind': idx(['тип испыт', 'press kind', 'kind'], hasHeader ? -1 : 14),
+      'load': idx(['нагруз', 'p, кн', 'load'], hasHeader ? -1 : 15),
+      'vp': idx(['vp', 'скорост'], hasHeader ? -1 : 17),
+      'protoLn': idx(['l/n', 'протод'], hasHeader ? -1 : 18),
+      'time': idx(['врем', 'дата', 'time', 'date'], -1),
+    };
+  }
+
+  static List<BatchRoutingProject> parseCsvContent(String raw, {String fallbackTitle = 'Импорт CSV', Map<String, int>? columnMapping}) {
     final normalized = raw.replaceFirst('\uFEFF', '').replaceAll('\r\n', '\n').replaceAll('\r', '\n');
     final lines = normalized.split('\n').where((l) => l.trim().isNotEmpty).toList();
     if (lines.isEmpty) return [];
@@ -921,29 +991,25 @@ class BatchRoutingStorage {
     final hasHeader = _looksLikeHeader(headers);
     final dataLines = hasHeader ? lines.skip(1) : lines;
 
-    int idxCol(List<String> keys, int fallback) {
-      if (!hasHeader) return fallback;
-      final i = _idxColByHeaders(headers, keys);
-      return i;
-    }
+    final mapping = <String, int>{..._autoDetectCsvMapping(headers, hasHeader), if (columnMapping != null) ...columnMapping};
 
-    final iBatch = idxCol(['парт', 'batch'], 0);
-    final iLitho = idxCol(['литот', 'порода', 'litho', 'rock'], 1);
-    final iProbe = idxCol(['шифр', 'проб', 'probe'], hasHeader ? -1 : 1);
-    final iSample = idxCol(['образ', 'обр', 'sample'], hasHeader ? -1 : 2);
-    final iCond = idxCol(['сост', 'cond', 'state'], hasHeader ? -1 : 3);
-    final iMassBefore = idxCol(['m до', 'до, г', 'mass before', 'before'], hasHeader ? -1 : 4);
-    final iMassAfter = idxCol(['m после', 'после, г', 'mass after', 'after', 'm сух'], hasHeader ? -1 : 5);
-    final iDiam = idxCol(['диамет', 'd, мм', 'diam'], hasHeader ? -1 : 7);
-    final iHeight = idxCol(['высот', 'h, мм', 'height'], hasHeader ? -1 : 8);
-    final iMassSample = idxCol(['m обр', 'обр., г', 'sample mass'], hasHeader ? -1 : 10);
-    final iMassWater = idxCol(['m в воде', 'в воде', 'water mass'], hasHeader ? -1 : 11);
-    final iSplitArea = idxCol(['площад', 'раскол', 'split area', 'area'], hasHeader ? -1 : 13);
-    final iPressKind = idxCol(['тип испыт', 'press kind', 'kind'], hasHeader ? -1 : 14);
-    final iLoad = idxCol(['нагруз', 'p, кн', 'load'], hasHeader ? -1 : 15);
-    final iVp = idxCol(['vp', 'скорост'], hasHeader ? -1 : 17);
-    final iProtoLn = idxCol(['l/n', 'протод'], hasHeader ? -1 : 18);
-    final iTime = idxCol(['врем', 'дата', 'time', 'date'], -1);
+    final iBatch = mapping['batch'] ?? -1;
+    final iLitho = mapping['lithotype'] ?? -1;
+    final iProbe = mapping['probe'] ?? -1;
+    final iSample = mapping['sample'] ?? -1;
+    final iCond = mapping['condition'] ?? -1;
+    final iMassBefore = mapping['massBefore'] ?? -1;
+    final iMassAfter = mapping['massAfter'] ?? -1;
+    final iDiam = mapping['diameter'] ?? -1;
+    final iHeight = mapping['height'] ?? -1;
+    final iMassSample = mapping['sampleMass'] ?? -1;
+    final iMassWater = mapping['inWaterMass'] ?? -1;
+    final iSplitArea = mapping['splitArea'] ?? -1;
+    final iPressKind = mapping['pressKind'] ?? -1;
+    final iLoad = mapping['load'] ?? -1;
+    final iVp = mapping['vp'] ?? -1;
+    final iProtoLn = mapping['protoLn'] ?? -1;
+    final iTime = mapping['time'] ?? -1;
     String cell(List<String> cols, int idx) => (idx >= 0 && idx < cols.length) ? cols[idx].trim() : '';
 
     final Map<String, BatchRoutingProject> projectsMap = {};
@@ -1219,21 +1285,28 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
       if (path == null) return;
 
       final file = File(path);
-      final content = await file.readAsString(encoding: utf8);
+      final bytes = await file.readAsBytes();
+      final content = BatchRoutingStorage.decodeCustomerText(bytes);
       final ext = path.split('.').last.toLowerCase();
+      final baseName = picked.files.first.name.replaceAll(RegExp(r'\.(json|csv|tsv|txt)$', caseSensitive: false), '');
 
       List<BatchRoutingProject> imported = [];
       if (ext == 'json') {
         imported = BatchRoutingStorage.parseJsonContent(content);
       } else {
-        final baseName = picked.files.first.name.replaceAll(RegExp(r'\.csv$', caseSensitive: false), '');
-        imported = BatchRoutingStorage.parseCsvContent(content, fallbackTitle: baseName);
+        final prepared = await _showDelimitedImportDialog(content: content, fallbackTitle: baseName);
+        if (prepared == null) return;
+        imported = BatchRoutingStorage.parseCsvContent(
+          content,
+          fallbackTitle: (prepared['title'] as String?)?.trim().isNotEmpty == true ? (prepared['title'] as String).trim() : baseName,
+          columnMapping: (prepared['mapping'] as Map<String, int>),
+        );
       }
 
       if (imported.isEmpty) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(backgroundColor: Color(0xFFDC2626), content: Text('Не удалось распознать данные партий в файле.')),
+            const SnackBar(backgroundColor: Color(0xFFDC2626), content: Text('Не удалось распознать данные в файле. Проверьте разделитель и сопоставление колонок.')),
           );
         }
         return;
@@ -1259,6 +1332,137 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
         );
       }
     }
+  }
+
+  Future<Map<String, dynamic>?> _showDelimitedImportDialog({
+    required String content,
+    required String fallbackTitle,
+  }) async {
+    final analysis = BatchRoutingStorage.analyzeDelimited(content);
+    final headers = (analysis['headers'] as List<String>);
+    final hasHeader = analysis['hasHeader'] as bool;
+    final rows = (analysis['rows'] as List<List<String>>);
+    final sep = analysis['sep'] as String;
+    final mapping = <String, int>{...BatchRoutingStorage._autoDetectCsvMapping(headers.map((e) => e.toLowerCase()).toList(), hasHeader)};
+    final titleCtrl = TextEditingController(text: fallbackTitle);
+
+    final fields = <Map<String, String>>[
+      {'key': 'batch', 'label': 'Партия / название'},
+      {'key': 'lithotype', 'label': 'Литотип / порода'},
+      {'key': 'probe', 'label': 'Шифр пробы'},
+      {'key': 'sample', 'label': '№ образца'},
+      {'key': 'condition', 'label': 'Состояние (n/w/d)'},
+      {'key': 'massBefore', 'label': 'Масса до, г'},
+      {'key': 'massAfter', 'label': 'Масса после / сухая, г'},
+      {'key': 'diameter', 'label': 'Диаметр, мм'},
+      {'key': 'height', 'label': 'Высота, мм'},
+      {'key': 'sampleMass', 'label': 'Масса образца, г'},
+      {'key': 'inWaterMass', 'label': 'Масса в воде, г'},
+      {'key': 'splitArea', 'label': 'Площадь раскола, см²'},
+      {'key': 'pressKind', 'label': 'Тип пресса'},
+      {'key': 'load', 'label': 'Нагрузка, кН'},
+      {'key': 'vp', 'label': 'Vp / скорость'},
+      {'key': 'protoLn', 'label': 'Протодьяконов l/n'},
+      {'key': 'time', 'label': 'Дата/время'},
+    ];
+
+    String colLabel(int index) {
+      if (index < 0 || index >= headers.length) return 'Колонка ${index + 1}';
+      final h = headers[index].trim();
+      return h.isEmpty ? 'Колонка ${index + 1}' : '${index + 1}. $h';
+    }
+
+    final maxCols = [
+      headers.length,
+      ...rows.map((r) => r.length),
+    ].fold<int>(0, (a, b) => a > b ? a : b);
+
+    final result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: const Text('Импорт данных заказчика (CSV/TSV)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          content: SizedBox(
+            width: 760,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Разделитель: ${sep == '\t' ? 'TAB' : sep} • Строк данных: ${rows.length} • ${hasHeader ? 'заголовок найден' : 'заголовок не найден'}',
+                      style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: titleCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Название партии (для импорта)',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text('Сопоставление колонок', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF334155))),
+                  const SizedBox(height: 6),
+                  ...fields.map((f) {
+                    final key = f['key']!;
+                    final value = mapping[key] ?? -1;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        children: [
+                          Expanded(flex: 4, child: Text(f['label']!, style: const TextStyle(fontSize: 12))),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            flex: 6,
+                            child: DropdownButtonFormField<int>(
+                              value: (value >= 0 && value < maxCols) ? value : -1,
+                              isExpanded: true,
+                              decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8)),
+                              items: [
+                                const DropdownMenuItem<int>(value: -1, child: Text('Не импортировать')),
+                                for (int i = 0; i < maxCols; i++)
+                                  DropdownMenuItem<int>(value: i, child: Text(colLabel(i), overflow: TextOverflow.ellipsis)),
+                              ],
+                              onChanged: (v) => setLocal(() => mapping[key] = v ?? -1),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                  const SizedBox(height: 8),
+                  const Text('Предпросмотр (первые строки)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF334155))),
+                  const SizedBox(height: 6),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(8), border: Border.all(color: const Color(0xFFE2E8F0))),
+                    child: Text(
+                      rows.take(5).map((r) => r.join(' | ')).join('\n').trim().isEmpty ? 'Нет строк для предпросмотра' : rows.take(5).map((r) => r.join(' | ')).join('\n'),
+                      style: const TextStyle(fontSize: 11, color: Color(0xFF475569), fontFamily: 'monospace'),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text('Импорт создаст новые партии (существующие не перезаписываются).', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(ctx, {'mapping': mapping, 'title': titleCtrl.text}),
+              child: const Text('Импортировать'),
+            ),
+          ],
+        ),
+      ),
+    );
+    titleCtrl.dispose();
+    return result;
   }
 
   List<BatchRoutingProject> get _selectedProjects =>
