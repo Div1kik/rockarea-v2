@@ -2323,7 +2323,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                 ),
                 Expanded(
                   child: TextFormField(
-                    key: ValueKey('probe_code_${probe.id}_${probe.code}'),
+                    key: ValueKey('probe_code_${probe.id}'),
                     initialValue: probe.code,
                     decoration: const InputDecoration(
                       hintText: 'Шифр пробы',
@@ -2343,7 +2343,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                 SizedBox(
                   width: 54,
                   child: TextFormField(
-                    key: ValueKey('probe_cnt_${probe.id}_${probe.plannedCount}'),
+                    key: ValueKey('probe_cnt_${probe.id}'),
                     initialValue: probe.plannedCount.toString(),
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
@@ -2724,7 +2724,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
               children: [
                 Expanded(
                   child: TextFormField(
-                    key: ValueKey('m_sample_${probe.id}_${s.sampleNo}_${s.sampleMassG}'),
+                    key: ValueKey('m_sample_${probe.id}_${s.sampleNo}'),
                     initialValue: s.sampleMassG != null ? s.sampleMassG.toString() : '',
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     decoration: const InputDecoration(
@@ -2877,7 +2877,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             if (isSpheres) ...[
               Expanded(
                 child: TextFormField(
-                  key: ValueKey('press_split_${probe.id}_${s.sampleNo}_${s.splitAreaCm2}'),
+                  key: ValueKey('press_split_${probe.id}_${s.sampleNo}'),
                   initialValue: s.splitAreaCm2 != null ? s.splitAreaCm2.toString() : '',
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: const InputDecoration(
@@ -2898,7 +2898,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             ],
             Expanded(
               child: TextFormField(
-                key: ValueKey('press_load_${probe.id}_${s.sampleNo}_${s.loadKn}'),
+                key: ValueKey('press_load_${probe.id}_${s.sampleNo}'),
                 initialValue: s.loadKn != null ? s.loadKn.toString() : '',
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(
