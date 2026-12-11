@@ -121,11 +121,12 @@ class MainMenuScreen extends StatelessWidget {
   }
   @override
   Widget build(BuildContext context) {
+    final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
         title: const Text('ROCKAREA LAB'),
-        centerTitle: true,
+        centerTitle: !isDesktop,
         actions: [
           IconButton(
             icon: const Icon(Icons.folder_outlined, color: Color(0xFF2563EB)),
@@ -140,9 +141,18 @@ class MainMenuScreen extends StatelessWidget {
           const SizedBox(width: 8),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-        children: [
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= 900;
+          final contentWidth = wide ? 1100.0 : 700.0;
+          final horizontal = wide ? 24.0 : 16.0;
+          return Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: contentWidth),
+              child: ListView(
+                padding: EdgeInsets.symmetric(horizontal: horizontal, vertical: 20),
+                children: [
           // Шапка с теплым логотипом
           const Center(child: OrangeCrystalLogo(size: 90)),
           const SizedBox(height: 24),
@@ -382,6 +392,10 @@ class MainMenuScreen extends StatelessWidget {
             ),
           ),
         ],
+      ),
+            ),
+          );
+        },
       ),
     );
   }
