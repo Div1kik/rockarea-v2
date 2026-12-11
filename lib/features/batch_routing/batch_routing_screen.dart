@@ -1517,9 +1517,11 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
           backgroundColor: Colors.white,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           title: const Text('Импорт данных заказчика (CSV/TSV)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-          content: SizedBox(
-            width: 760,
-            child: SingleChildScrollView(
+          content: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: 860, maxHeight: MediaQuery.of(ctx).size.height * 0.82),
+            child: SizedBox(
+              width: (MediaQuery.of(ctx).size.width - 64).clamp(320.0, 860.0),
+              child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1603,6 +1605,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                   const Text('Импорт создаст новые партии (существующие не перезаписываются).', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
                 ],
               ),
+            ),
             ),
           ),
           actions: [
