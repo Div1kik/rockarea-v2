@@ -489,11 +489,11 @@ class CylinderBatchStorage {
             textColor: Colors.white,
             onPressed: () async {
               if (isDesktop) {
-                if (Platform.isWindows) {
+                if (!kIsWeb && Platform.isWindows) {
                   await Process.run('explorer.exe', ['/select,', file!.path]);
-                } else if (Platform.isMacOS) {
+                } else if (!kIsWeb && Platform.isMacOS) {
                   await Process.run('open', ['-R', file!.path]);
-                } else if (Platform.isLinux) {
+                } else if (!kIsWeb && Platform.isLinux) {
                   await Process.run('xdg-open', [file!.parent.path]);
                 }
               } else {
@@ -558,11 +558,11 @@ class CylinderBatchStorage {
             textColor: Colors.white,
             onPressed: () async {
               if (isDesktop) {
-                if (Platform.isWindows) {
+                if (!kIsWeb && Platform.isWindows) {
                   await Process.run('explorer.exe', ['/select,', file!.path]);
-                } else if (Platform.isMacOS) {
+                } else if (!kIsWeb && Platform.isMacOS) {
                   await Process.run('open', ['-R', file!.path]);
-                } else if (Platform.isLinux) {
+                } else if (!kIsWeb && Platform.isLinux) {
                   await Process.run('xdg-open', [file!.parent.path]);
                 }
               } else {

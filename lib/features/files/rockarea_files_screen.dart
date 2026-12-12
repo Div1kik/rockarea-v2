@@ -63,7 +63,7 @@ class _RockAreaFilesScreenState extends State<RockAreaFilesScreen> {
           if (entity is! File) continue;
           final path = entity.path;
           if (!seenPaths.add(path)) continue;
-          final name = path.split(Platform.pathSeparator).last;
+          final name = path.split((kIsWeb ? '/' : Platform.pathSeparator)).last;
           if (name.startsWith('.')) continue;
           final stat = await entity.stat();
           found.add(_FileEntry(path: path, name: name, size: stat.size, modified: stat.modified));
@@ -124,11 +124,11 @@ class _RockAreaFilesScreenState extends State<RockAreaFilesScreen> {
 
     if (_isDesktop) {
       try {
-        if (Platform.isWindows) {
+        if (!kIsWeb && Platform.isWindows) {
           await Process.run('explorer.exe', ['/select,', f.path]);
-        } else if (Platform.isMacOS) {
+        } else if (!kIsWeb && Platform.isMacOS) {
           await Process.run('open', ['-R', f.path]);
-        } else if (Platform.isLinux) {
+        } else if (!kIsWeb && Platform.isLinux) {
           await Process.run('xdg-open', [File(f.path).parent.path]);
         }
       } catch (_) {}

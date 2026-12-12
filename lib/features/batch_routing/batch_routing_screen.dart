@@ -659,11 +659,11 @@ class BatchRoutingStorage {
 
   static Future<void> _openExportLocation(String path) async {
     try {
-      if (Platform.isWindows) {
+      if (!kIsWeb && Platform.isWindows) {
         await Process.run('explorer.exe', ['/select,', path]);
-      } else if (Platform.isMacOS) {
+      } else if (!kIsWeb && Platform.isMacOS) {
         await Process.run('open', ['-R', path]);
-      } else if (Platform.isLinux) {
+      } else if (!kIsWeb && Platform.isLinux) {
         await Process.run('xdg-open', [File(path).parent.path]);
       }
     } catch (_) {
@@ -2421,12 +2421,12 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
         dir = visible;
       } catch (_) {
         final base = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
-        dir = Directory('${base.path}${Platform.pathSeparator}RockArea${Platform.pathSeparator}Photos${Platform.pathSeparator}${_safePhotoToken(_project.displayBatchName)}');
+        dir = Directory('${base.path}${(kIsWeb ? '/' : Platform.pathSeparator)}RockArea${(kIsWeb ? '/' : Platform.pathSeparator)}Photos${(kIsWeb ? '/' : Platform.pathSeparator)}${_safePhotoToken(_project.displayBatchName)}');
         if (!await dir.exists()) await dir.create(recursive: true);
       }
     } else {
       final base = await getApplicationDocumentsDirectory();
-      dir = Directory('${base.path}${Platform.pathSeparator}RockArea${Platform.pathSeparator}Photos${Platform.pathSeparator}${_safePhotoToken(_project.displayBatchName)}');
+      dir = Directory('${base.path}${(kIsWeb ? '/' : Platform.pathSeparator)}RockArea${(kIsWeb ? '/' : Platform.pathSeparator)}Photos${(kIsWeb ? '/' : Platform.pathSeparator)}${_safePhotoToken(_project.displayBatchName)}');
       if (!await dir.exists()) await dir.create(recursive: true);
     }
     return dir;
@@ -2478,7 +2478,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     if (file == null || !mounted) return null;
     final dir = await _ensurePhotosDir();
     final ext = file.path.toLowerCase().endsWith('.png') ? '.png' : '.jpg';
-    final target = File('${dir.path}${Platform.pathSeparator}${_safePhotoToken(code)}$ext');
+    final target = File('${dir.path}${(kIsWeb ? '/' : Platform.pathSeparator)}${_safePhotoToken(code)}$ext');
     final saved = await File(file.path).copy(target.path);
     return saved.path;
   }
@@ -2675,7 +2675,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
               tooltip: _headerCollapsed ? 'Развернуть шапку' : 'Свернуть шапку',
               onPressed: () => setState(() => _headerCollapsed = !_headerCollapsed),
             ),
-            if (!Platform.isWindows && !Platform.isLinux && !Platform.isMacOS)
+            if (!kIsWeb && !Platform.isWindows && !Platform.isLinux && !Platform.isMacOS)
               IconButton(
                 icon: const Icon(Icons.photo_library_outlined, color: Color(0xFF7C3AED)),
                 tooltip: 'Фото (выгрузить)',
@@ -3916,7 +3916,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
-  bool get _photoFeatureEnabled => !Platform.isWindows && !Platform.isLinux && !Platform.isMacOS; // временно отключено для desktop
+  bool get _photoFeatureEnabled => !kIsWeb && !Platform.isWindows && !Platform.isLinux && !Platform.isMacOS; // временно отключено для desktop
 
   Widget _photoIconButton({required bool hasPhoto, required VoidCallback onTake, required VoidCallback onView}) {
     if (!_photoFeatureEnabled) return const SizedBox.shrink();

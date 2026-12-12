@@ -16,11 +16,11 @@ class ExportService {
 
   static Future<void> _openExportLocation(String path) async {
     try {
-      if (Platform.isWindows) {
+      if (!kIsWeb && Platform.isWindows) {
         await Process.run('explorer.exe', ['/select,', path]);
-      } else if (Platform.isMacOS) {
+      } else if (!kIsWeb && Platform.isMacOS) {
         await Process.run('open', ['-R', path]);
-      } else if (Platform.isLinux) {
+      } else if (!kIsWeb && Platform.isLinux) {
         await Process.run('xdg-open', [File(path).parent.path]);
       }
     } catch (_) {}
