@@ -2445,34 +2445,40 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
 
   Future<String?> _captureAndStorePhoto(String code) async {
     final picker = ImagePicker();
-    final source = await showModalBottomSheet<ImageSource>(
-      context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Фото: $code', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-              const SizedBox(height: 10),
-              ListTile(
-                leading: const Icon(Icons.camera_alt_outlined, color: Color(0xFF2563EB)),
-                title: const Text('Сделать фото камерой'),
-                onTap: () => Navigator.pop(ctx, ImageSource.camera),
-              ),
-              ListTile(
-                leading: const Icon(Icons.photo_library_outlined, color: Color(0xFFF97316)),
-                title: const Text('Выбрать из галереи'),
-                onTap: () => Navigator.pop(ctx, ImageSource.gallery),
-              ),
-            ],
+    final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+    final ImageSource? source;
+    if (isDesktop) {
+      source = ImageSource.gallery;
+    } else {
+      source = await showModalBottomSheet<ImageSource>(
+        context: context,
+        backgroundColor: Colors.white,
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+        builder: (ctx) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Фото: $code', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                const SizedBox(height: 10),
+                ListTile(
+                  leading: const Icon(Icons.camera_alt_outlined, color: Color(0xFF2563EB)),
+                  title: const Text('Сделать фото камерой'),
+                  onTap: () => Navigator.pop(ctx, ImageSource.camera),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.photo_library_outlined, color: Color(0xFFF97316)),
+                  title: const Text('Выбрать из галереи'),
+                  onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+                ),
+              ],
+            ),
           ),
         ),
-      ),
-    );
+      );
+    }
     if (source == null || !mounted) return null;
     final XFile? file = await picker.pickImage(source: source, maxWidth: 2400, maxHeight: 2400, imageQuality: 95);
     if (file == null || !mounted) return null;
