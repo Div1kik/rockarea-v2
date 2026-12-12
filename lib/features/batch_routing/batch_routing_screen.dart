@@ -2513,29 +2513,39 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
       return;
     }
     if (!mounted) return;
+    final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
     await showDialog<void>(
       context: context,
       builder: (ctx) => Dialog(
         insetPadding: const EdgeInsets.all(12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
-              child: Row(children: [Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.bold))), IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close))]),
-            ),
-            Flexible(child: InteractiveViewer(child: Image.file(File(path)))),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 8, 8, 2),
-              child: SelectableText(path, style: const TextStyle(fontSize: 10, color: Color(0xFF64748B))),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
-              child: Row(children: [
-                Expanded(child: OutlinedButton.icon(onPressed: () => Share.shareXFiles([XFile(path)], text: title), icon: const Icon(Icons.share_outlined, size: 16), label: const Text('Открыть/поделиться'))),
-              ]),
-            ),
-          ],
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1100),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
+                child: Row(children: [Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.bold))), IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close))]),
+              ),
+              Flexible(child: InteractiveViewer(child: Image.file(File(path)))),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 2),
+                child: SelectableText(path, style: const TextStyle(fontSize: 10, color: Color(0xFF64748B))),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
+                child: Row(children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => isDesktop ? _openExportLocation(path) : Share.shareXFiles([XFile(path)], text: title),
+                      icon: Icon(isDesktop ? Icons.folder_open_outlined : Icons.share_outlined, size: 16),
+                      label: Text(isDesktop ? 'Открыть папку' : 'Поделиться / открыть'),
+                    ),
+                  ),
+                ]),
+              ),
+            ],
+          ),
         ),
       ),
     );
