@@ -973,13 +973,17 @@ class _VectorPolygonEditorState extends State<VectorPolygonEditor> {
                 ),
 
                 Container(
-                  height: 200,
+                  height: constraints.maxWidth >= 1100 ? 240 : 200,
                   decoration: const BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
                     boxShadow: [BoxShadow(color: Color(0x14000000), blurRadius: 12, offset: Offset(0, -3))],
                   ),
-                  child: Column(
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1400),
+                      child: Column(
                     children: [
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -1084,6 +1088,8 @@ class _VectorPolygonEditorState extends State<VectorPolygonEditor> {
                               ),
                       ),
                     ],
+                      ),
+                    ),
                   ),
                 ),
               ],
