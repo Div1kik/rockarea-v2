@@ -666,9 +666,13 @@ class _CylinderBatchModuleScreenState extends State<CylinderBatchModuleScreen> {
                     ),
                   ),
                 )
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 90),
-                  itemCount: _records.length,
+              : Align(
+                  alignment: Alignment.topCenter,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1100),
+                    child: ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 90),
+                      itemCount: _records.length,
                   itemBuilder: (context, idx) {
                     final r = _records[idx];
                     final isComp = r.strengthTestType == 0;
@@ -733,6 +737,8 @@ class _CylinderBatchModuleScreenState extends State<CylinderBatchModuleScreen> {
                       ),
                     );
                   },
+                ),
+                  ),
                 ),
     );
   }
@@ -882,7 +888,11 @@ class _CylinderBatchEditorScreenState extends State<CylinderBatchEditorScreen>
           ],
         ),
       ),
-      body: Column(
+      body: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1400),
+          child: Column(
         children: [
           if (!_headerCollapsed) ...[
             Container(
@@ -976,6 +986,8 @@ class _CylinderBatchEditorScreenState extends State<CylinderBatchEditorScreen>
             ),
           ),
         ],
+          ),
+        ),
       ),
     );
   }

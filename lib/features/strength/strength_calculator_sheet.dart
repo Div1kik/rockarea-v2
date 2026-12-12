@@ -240,7 +240,11 @@ class _StrengthCalculatorSheetState extends State<StrengthCalculatorSheet> {
           const SizedBox(width: 8),
         ],
       ),
-      body: Column(
+      body: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1100),
+          child: Column(
         children: [
           // Переключатель методики пересчета: ГОСТ 24941-81 vs Комбинированный (Литотип + sigma_p)
           Container(
@@ -415,6 +419,8 @@ class _StrengthCalculatorSheetState extends State<StrengthCalculatorSheet> {
             ),
           ),
         ],
+      ),
+        ),
       ),
     );
   }
