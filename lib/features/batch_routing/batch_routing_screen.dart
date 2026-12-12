@@ -3937,7 +3937,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
-  bool get _photoFeatureEnabled => !kIsWeb && !Platform.isWindows && !Platform.isLinux && !Platform.isMacOS; // временно отключено для desktop
+  bool get _photoFeatureEnabled => !kIsWeb; // фото: mobile/desktop (file picker), web отключено
 
   Widget _photoIconButton({required bool hasPhoto, required VoidCallback onTake, required VoidCallback onView}) {
     if (!_photoFeatureEnabled) return const SizedBox.shrink();
