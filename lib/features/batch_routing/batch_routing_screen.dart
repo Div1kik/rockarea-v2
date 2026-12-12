@@ -1276,7 +1276,9 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
             backgroundColor: Colors.white,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             title: Text('Экспорт (${targets.length})', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            content: SingleChildScrollView(
+            content: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: 560, maxHeight: MediaQuery.of(ctx).size.height * 0.82),
+              child: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                 CheckboxListTile(
                   dense: true, contentPadding: EdgeInsets.zero, value: allSections,
@@ -1326,6 +1328,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                   const Text('Если выбрать не все типы пресса, в выгрузку попадут только строки с отмеченными типами.', style: TextStyle(fontSize: 10, color: Color(0xFF64748B))),
                 ],
               ]),
+              ),
             ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
@@ -2180,11 +2183,13 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             'Серийное добавление проб',
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
           ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+          content: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: 760, maxHeight: MediaQuery.of(ctx).size.height * 0.82),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                 TextField(
                   controller: prefixCtrl,
                   decoration: const InputDecoration(
@@ -2333,6 +2338,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                   const Text('Для каждого выбранного типа пресса будет создана отдельная серия (по каждому состоянию).', style: TextStyle(fontSize: 10, color: Color(0xFF64748B))),
                 ],
               ],
+            ),
             ),
           ),
           actions: [
@@ -3825,7 +3831,9 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             backgroundColor: Colors.white,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             title: const Text('Экспорт сводной', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            content: SingleChildScrollView(
+            content: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: 560, maxHeight: MediaQuery.of(ctx).size.height * 0.82),
+              child: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                 CheckboxListTile(
                   dense: true, contentPadding: EdgeInsets.zero, value: allSections,
@@ -3875,6 +3883,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                   const Text('Если выбрать не все типы пресса, в выгрузку попадут только строки с отмеченными типами.', style: TextStyle(fontSize: 10, color: Color(0xFF64748B))),
                 ],
               ]),
+              ),
             ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
