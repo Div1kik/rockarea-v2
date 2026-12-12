@@ -2537,7 +2537,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                 child: Row(children: [
                   Expanded(
                     child: OutlinedButton.icon(
-                      onPressed: () => isDesktop ? _openExportLocation(path) : Share.shareXFiles([XFile(path)], text: title),
+                      onPressed: () => isDesktop ? BatchRoutingStorage._openExportLocation(path) : Share.shareXFiles([XFile(path)], text: title),
                       icon: Icon(isDesktop ? Icons.folder_open_outlined : Icons.share_outlined, size: 16),
                       label: Text(isDesktop ? 'Открыть папку' : 'Поделиться / открыть'),
                     ),
