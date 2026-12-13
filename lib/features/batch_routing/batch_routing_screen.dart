@@ -9,6 +9,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:xml/xml.dart';
 import '../deformation/lithotype_db.dart';
 import '../segmentation/vector_polygon_editor.dart';
 
@@ -870,7 +871,446 @@ class BatchRoutingStorage {
   }) =>
       exportProjectsJson(context: context, projects: [project]);
 
-  static List<BatchRoutingProject> parseJsonContent(String raw) {
+  static Future<void> exportProjectsXml({
+    required BuildContext context,
+    required List<BatchRoutingProject> projects,
+  }) async {
+    if (projects.isEmpty) return;
+    for (final p in projects) {
+      await saveProject(p);
+    }
+    if (!context.mounted) return;
+    final operatorName = await DeviceOperatorService.getOperatorName();
+    final xmlStr = projectsToXml(projects, operatorName: operatorName);
+    final baseName = projects.length == 1
+        ? 'Партия_ПК_${projects.first.displayBatchName.replaceAll(RegExp(r'[^\w\dА-Яа-я]'), '_')}'
+        : 'Партии_ПК_${projects.length}_шт_${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+    final file = await _writeExportFile(
+      '$baseName.xml',
+      utf8.encode(xmlStr),
+      dialogTitle: 'Сохранить XML',
+      subFolder: projects.length == 1 ? projects.first.displayBatchName : null,
+    );
+    if (file == null) return;
+    if (context.mounted) {
+      final isDesktop =
+          !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF2563EB),
+          content: Text('XML сохранён (${projects.length}):\n${file.path}'),
+          action: SnackBarAction(
+            label: isDesktop ? 'Открыть папку' : 'Поделиться',
+            textColor: Colors.white,
+            onPressed: () async {
+              if (isDesktop) {
+                await _openExportLocation(file.path);
+                return;
+              }
+              final photos = projects.length == 1
+                  ? await collectProjectPhotoFiles(projects.first)
+                  : <XFile>[];
+              final shareText = projects.length == 1
+                  ? 'Партия RockArea: ${projects.first.displayBatchName}'
+                  : 'Партии RockArea: ${projects.length}';
+              await Share.shareXFiles([XFile(file.path), ...photos],
+                  text: shareText);
+            },
+          ),
+        ),
+      );
+    }
+  }
+
+  static bool isInternalJsonText(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        if (decoded['project'] is Map) return true;
+        if (decoded['probes'] is List) return true;
+        final projects = decoded['projects'];
+        if (projects is List &&
+            projects.any((e) =>
+                e is Map &&
+                (e.containsKey('probes') ||
+                    e.containsKey('lithotypeId') ||
+                    e.containsKey('title')))) {
+          return true;
+        }
+        return false;
+      }
+      if (decoded is List) {
+        return decoded.isNotEmpty &&
+            decoded.every((e) =>
+                e is Map && (e.containsKey('probes') || e.containsKey('lithotypeId')));
+      }
+    } catch (_) {
+      return false;
+    }
+    return false;
+  }
+
+  static List<Map<String, dynamic>> _jsonRecords(dynamic decoded) {
+    dynamic node = decoded;
+    if (node is Map<String, dynamic>) {
+      const listKeys = [
+        'data',
+        'items',
+        'records',
+        'rows',
+        'samples',
+        'results',
+        'table',
+        'tests',
+      ];
+      for (final key in listKeys) {
+        if (node[key] is List) {
+          node = node[key];
+          break;
+        }
+      }
+      if (node is Map<String, dynamic>) {
+        final nested = node.values
+            .whereType<List>()
+            .where((l) => l.isNotEmpty && l.every((e) => e is Map))
+            .toList();
+        if (nested.isNotEmpty) node = nested.first;
+      }
+      if (node is Map<String, dynamic>) return [_flattenRecord(node, '')];
+      if (node is! List) return [];
+    }
+    if (node is List) {
+      final out = <Map<String, dynamic>>[];
+      for (final item in node) {
+        if (item is Map) out.add(_flattenRecord(item.cast<String, dynamic>(), ''));
+      }
+      return out;
+    }
+    return [];
+  }
+
+  static Map<String, dynamic> _flattenRecord(
+      Map<String, dynamic> input, String prefix) {
+    final out = <String, dynamic>{};
+    input.forEach((key, value) {
+      final label = prefix.isEmpty ? key : '$prefix.$key';
+      if (value is Map) {
+        out.addAll(_flattenRecord(value.cast<String, dynamic>(), label));
+      } else if (value is List) {
+        if (value.isNotEmpty && value.every((e) => e is! Map && e is! List)) {
+          out[label] = value.join(', ');
+        }
+      } else if (value != null) {
+        out[label] = value;
+      }
+    });
+    return out;
+  }
+
+  static String _recordsToDelimited(List<Map<String, dynamic>> records,
+      {String sep = ';'}) {
+    if (records.isEmpty) return '';
+    final headers = <String>[];
+    for (final record in records) {
+      for (final key in record.keys) {
+        if (!headers.contains(key)) headers.add(key);
+      }
+    }
+    String cell(dynamic value) {
+      var text = value == null ? '' : value.toString();
+      text = text
+          .replaceAll('\r', ' ')
+          .replaceAll('\n', ' ')
+          .replaceAll('\t', ' ');
+      if (text.contains(sep) || text.contains('"')) {
+        text = '"${text.replaceAll('"', '""')}"';
+      }
+      return text;
+    }
+
+    final buf = StringBuffer();
+    buf.writeln(headers.map(cell).join(sep));
+    for (final record in records) {
+      buf.writeln(headers.map((h) => cell(record[h])).join(sep));
+    }
+    return buf.toString();
+  }
+
+  /// Чужой JSON: любые массивы объектов превращаем в таблицу для маппинга.
+  static String foreignJsonToDelimited(String raw) {
+    final decoded = jsonDecode(raw);
+    return _recordsToDelimited(_jsonRecords(decoded));
+  }
+
+  /// Чужой XML: повторяющиеся элементы превращаем в таблицу для маппинга.
+  static String foreignXmlToDelimited(XmlDocument doc) {
+    final records = _foreignXmlRecords(doc)
+        .map(_xmlRecordToFlatMap)
+        .where((m) => m.values.any((v) => v.toString().trim().isNotEmpty))
+        .toList();
+    return _recordsToDelimited(records);
+  }
+
+  static List<XmlElement> _foreignXmlRecords(XmlDocument doc) {
+    final root = doc.rootElement;
+    var level = <XmlElement>[root];
+    for (var depth = 0; depth < 8; depth++) {
+      final groups = <String, List<XmlElement>>{};
+      for (final el in level) {
+        for (final child in el.childElements) {
+          groups.putIfAbsent(child.name.local, () => []).add(child);
+        }
+      }
+      for (final group in groups.values) {
+        if (group.length >= 2 &&
+            group.any(
+                (e) => e.childElements.isNotEmpty || e.attributes.isNotEmpty)) {
+          return group;
+        }
+      }
+      final next = <XmlElement>[];
+      for (final el in level) {
+        next.addAll(el.childElements);
+      }
+      if (next.isEmpty) break;
+      level = next;
+    }
+    final direct = root.childElements.toList();
+    if (direct.length >= 2 &&
+        direct.any(
+            (e) => e.childElements.isNotEmpty || e.attributes.isNotEmpty)) {
+      return direct;
+    }
+    return <XmlElement>[root];
+  }
+
+  static void _putUnique(Map<String, dynamic> out, String key, dynamic value) {
+    if (!out.containsKey(key)) {
+      out[key] = value;
+      return;
+    }
+    var i = 2;
+    while (out.containsKey('$key $i')) {
+      i++;
+    }
+    out['$key $i'] = value;
+  }
+
+  static Map<String, dynamic> _xmlRecordToFlatMap(XmlElement el) {
+    final out = <String, dynamic>{};
+    for (final attr in el.attributes) {
+      _putUnique(out, attr.name.local, attr.value);
+    }
+    final children = el.childElements.toList();
+    if (children.isNotEmpty &&
+        children.every((c) =>
+            c.childElements.isEmpty &&
+            c.name.local == children.first.name.local)) {
+      for (var i = 0; i < children.length; i++) {
+        out['${children.first.name.local} ${i + 1}'] =
+            children[i].innerText.trim();
+      }
+      return out;
+    }
+
+    void walk(XmlElement node, String prefix) {
+      for (final attr in node.attributes) {
+        _putUnique(out,
+            prefix.isEmpty ? attr.name.local : '$prefix.${attr.name.local}',
+            attr.value);
+      }
+      for (final child in node.childElements) {
+        final key =
+            prefix.isEmpty ? child.name.local : '$prefix.${child.name.local}';
+        if (child.childElements.isEmpty) {
+          _putUnique(out, key, child.innerText.trim());
+        } else if (child.childElements.every((c) => c.name.local == 'item')) {
+          out[key] = child.childElements
+              .map((c) => c.innerText.trim())
+              .where((v) => v.isNotEmpty)
+              .join(', ');
+        } else {
+          walk(child, key);
+        }
+      }
+    }
+
+    walk(el, '');
+    return out;
+  }
+
+  /// Родной XML-формат RockArea (без потерь, повторный импорт без маппинга).
+  static String projectsToXml(List<BatchRoutingProject> projects,
+      {String operatorName = ''}) {
+    final builder = XmlBuilder();
+    builder.processing('xml', 'version="1.0" encoding="UTF-8"');
+    builder.element('rockarea', attributes: {'version': '1'}, nest: () {
+      builder.element('deviceOperator', nest: operatorName);
+      builder.element('projects', nest: () {
+        for (final project in projects) {
+          builder.element('project',
+              nest: () => _writeXmlMap(builder, project.toJson()));
+        }
+      });
+    });
+    return builder.buildDocument().toXmlString(pretty: true, indent: '  ');
+  }
+
+  static void _writeXmlMap(XmlBuilder builder, Map<String, dynamic> map) {
+    map.forEach((key, value) {
+      if (value == null) return;
+      if (value is Map) {
+        builder.element(key,
+            nest: () => _writeXmlMap(builder, value.cast<String, dynamic>()));
+      } else if (value is List) {
+        builder.element(key,
+            attributes: value.isEmpty ? {'type': 'list'} : const {}, nest: () {
+          for (final item in value) {
+            if (item is Map) {
+              builder.element('item',
+                  nest: () => _writeXmlMap(
+                      builder, item.cast<String, dynamic>()));
+            } else {
+              builder.element('item', nest: item);
+            }
+          }
+        });
+      } else {
+        builder.element(key, nest: value);
+      }
+    });
+  }
+
+  static bool isInternalXml(XmlDocument doc) {
+    final root = doc.rootElement;
+    if (root.name.local.toLowerCase() != 'rockarea') return false;
+    return root.descendantElements
+        .any((e) => e.name.local.toLowerCase() == 'project');
+  }
+
+  static dynamic _xmlElementValue(XmlElement el) {
+    final children = el.childElements.toList();
+    if (children.isEmpty) {
+      if (el.getAttribute('type') == 'list') return <dynamic>[];
+      return el.innerText.trim();
+    }
+    if (children.every((c) => c.name.local == 'item')) {
+      return children.map(_xmlElementValue).toList();
+    }
+    final map = <String, dynamic>{};
+    for (final attr in el.attributes) {
+      map[attr.name.local] = attr.value;
+    }
+    for (final child in children) {
+      final key = child.name.local;
+      final value = _xmlElementValue(child);
+      if (map.containsKey(key)) {
+        final existing = map[key];
+        if (existing is List) {
+          existing.add(value);
+        } else {
+          map[key] = [existing, value];
+        }
+      } else {
+        map[key] = value;
+      }
+    }
+    return map;
+  }
+
+  static dynamic _coerceScalar(String key, String value) {
+    const boolKeys = {'sampleMassManual'};
+    if (boolKeys.contains(key)) return value.toLowerCase() == 'true';
+    const doubleKeys = {
+      'massBeforeG',
+      'massAfterG',
+      'diameterMm',
+      'heightMm',
+      'sampleMassG',
+      'inWaterMassG',
+      'waterDensityGcm3',
+      'splitAreaCm2',
+      'loadKn',
+      'shearAngleDeg',
+      'shearLoadKn',
+      'triaxialLateralLoadKn',
+      'triaxialVerticalLoadKn',
+      'tpUs',
+      'tsUs',
+      'dustHeightMm',
+    };
+    if (doubleKeys.contains(key)) {
+      final cleaned = value.replaceAll(',', '.');
+      if (cleaned.isEmpty) return null;
+      return double.tryParse(cleaned);
+    }
+    const intKeys = {'plannedCount', 'dropsN'};
+    if (intKeys.contains(key)) {
+      final cleaned = value.replaceAll(',', '.').split('.').first;
+      if (cleaned.isEmpty) return null;
+      return int.tryParse(cleaned);
+    }
+    return value;
+  }
+
+  static Map<String, dynamic> _coerceJsonTypes(Map<String, dynamic> input) {
+    final out = <String, dynamic>{};
+    input.forEach((key, value) {
+      if (value is Map) {
+        out[key] = _coerceJsonTypes(value.cast<String, dynamic>());
+      } else if (value is List) {
+        out[key] = value
+            .map((e) =>
+                e is Map ? _coerceJsonTypes(e.cast<String, dynamic>()) : e)
+            .toList();
+      } else if (value is String) {
+        out[key] = _coerceScalar(key, value);
+      } else {
+        out[key] = value;
+      }
+    });
+    return out;
+  }
+
+  static List<BatchRoutingProject> parseInternalXml(XmlDocument doc,
+      {DelimitedImportReport? report}) {
+    final result = <BatchRoutingProject>[];
+    final nowDate = formatDateTimeNow();
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final nodes = doc.rootElement.descendantElements
+        .where((e) => e.name.local.toLowerCase() == 'project')
+        .toList();
+    for (var i = 0; i < nodes.length; i++) {
+      try {
+        final parsedValue = _xmlElementValue(nodes[i]);
+        if (parsedValue is! Map) {
+          report?.skipped.add('project ${i + 1}: пустая запись');
+          continue;
+        }
+        final data = _coerceJsonTypes(parsedValue.cast<String, dynamic>());
+        final parsed = BatchRoutingProject.fromJson(data);
+        final created = BatchRoutingProject(
+          id: 'Партия #${(stamp + i).toString().substring(9)}',
+          date: parsed.date.isNotEmpty ? parsed.date : nowDate,
+          title: parsed.title.isNotEmpty ? parsed.title : 'Импорт XML ${i + 1}',
+          lithotypeId: parsed.lithotypeId,
+          probes: parsed.probes.isNotEmpty
+              ? parsed.probes
+              : [ProbeGroup(id: 'p_xml_$i', code: 'Проба 1', plannedCount: 1)],
+        );
+        result.add(created);
+        report?.totalRows += 1;
+        report?.importedSamples += created.probes
+            .fold<int>(0, (sum, p) => sum + p.samples.length);
+      } catch (e) {
+        report?.skipped.add('project ${i + 1}: $e');
+      }
+    }
+    return result;
+  }
+
+  static List<BatchRoutingProject> parseJsonContent(String raw,
+      {DelimitedImportReport? report}) {
     final decoded = jsonDecode(raw);
     final nowDate = formatDateTimeNow();
     final stamp = DateTime.now().microsecondsSinceEpoch;
@@ -894,9 +1334,9 @@ class BatchRoutingStorage {
 
     final result = <BatchRoutingProject>[];
     for (int i = 0; i < rawProjects.length; i++) {
-      final parsed = BatchRoutingProject.fromJson(rawProjects[i]);
-      result.add(
-        BatchRoutingProject(
+      try {
+        final parsed = BatchRoutingProject.fromJson(rawProjects[i]);
+        final created = BatchRoutingProject(
           id: 'Партия #${(stamp + i).toString().substring(9)}',
           date: parsed.date.isNotEmpty ? parsed.date : nowDate,
           title: parsed.title.isNotEmpty ? parsed.title : 'Импорт ${i + 1}',
@@ -904,8 +1344,14 @@ class BatchRoutingStorage {
           probes: parsed.probes.isNotEmpty
               ? parsed.probes
               : [ProbeGroup(id: 'p_imp_$i', code: 'Проба 1', plannedCount: 1)],
-        ),
-      );
+        );
+        result.add(created);
+        report?.totalRows += 1;
+        report?.importedSamples += created.probes
+            .fold<int>(0, (sum, p) => sum + p.samples.length);
+      } catch (e) {
+        report?.skipped.add('запись ${i + 1}: $e');
+      }
     }
     return result;
   }
@@ -1423,6 +1869,13 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
               TextButton(
                 onPressed: () async {
                   Navigator.pop(ctx);
+                  await BatchRoutingStorage.exportProjectsXml(context: context, projects: targets);
+                },
+                child: const Text('XML'),
+              ),
+              TextButton(
+                onPressed: () async {
+                  Navigator.pop(ctx);
                   await BatchRoutingStorage.exportProjectsJson(context: context, projects: targets);
                 },
                 child: const Text('JSON'),
@@ -1457,7 +1910,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
     try {
       final picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['json', 'csv', 'tsv', 'txt', 'xlsx'],
+        allowedExtensions: ['json', 'csv', 'tsv', 'txt', 'xlsx', 'xml'],
       );
       if (picked == null || picked.files.isEmpty) return;
       final path = picked.files.first.path;
@@ -1466,22 +1919,83 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
       final file = File(path);
       final bytes = await file.readAsBytes();
       final ext = path.split('.').last.toLowerCase();
-      final baseName = picked.files.first.name.replaceAll(RegExp(r'\.(json|csv|tsv|txt|xlsx)$', caseSensitive: false), '');
+      final baseName = picked.files.first.name.replaceAll(
+          RegExp(r'\.(json|csv|tsv|txt|xlsx|xml)$', caseSensitive: false), '');
 
       List<BatchRoutingProject> imported = [];
       final importReport = DelimitedImportReport();
       String? importMode;
       String? targetProjectId;
+      var cancelled = false;
+
+      Future<void> applyDelimited(String contentForImport) async {
+        final prepared = await _showDelimitedImportDialog(
+            content: contentForImport, fallbackTitle: baseName);
+        if (prepared == null) {
+          cancelled = true;
+          return;
+        }
+        final title = (prepared['title'] as String?)?.trim() ?? '';
+        imported = BatchRoutingStorage.parseCsvContent(
+          contentForImport,
+          fallbackTitle: title.isNotEmpty ? title : baseName,
+          columnMapping: prepared['mapping'] as Map<String, int>,
+          hasHeaderOverride: prepared['hasHeader'] as bool?,
+          report: importReport,
+        );
+        importMode = prepared['mode'] as String?;
+        targetProjectId = prepared['targetProjectId'] as String?;
+      }
+
+      Future<bool> rejectEmpty(String message) async {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+                backgroundColor: const Color(0xFFDC2626),
+                content: Text(message)),
+          );
+        }
+        return true;
+      }
+
       if (ext == 'json') {
         final content = BatchRoutingStorage.decodeCustomerText(bytes);
-        imported = BatchRoutingStorage.parseJsonContent(content);
+        if (BatchRoutingStorage.isInternalJsonText(content)) {
+          imported = BatchRoutingStorage.parseJsonContent(content,
+              report: importReport);
+        } else {
+          final foreign = BatchRoutingStorage.foreignJsonToDelimited(content);
+          if (foreign.trim().isEmpty) {
+            await rejectEmpty('В JSON не найдено записей для импорта.');
+            return;
+          }
+          await applyDelimited(foreign);
+          if (cancelled) return;
+        }
+      } else if (ext == 'xml') {
+        final content = BatchRoutingStorage.decodeCustomerText(bytes);
+        final doc = XmlDocument.parse(content);
+        if (BatchRoutingStorage.isInternalXml(doc)) {
+          imported =
+              BatchRoutingStorage.parseInternalXml(doc, report: importReport);
+        } else {
+          final foreign = BatchRoutingStorage.foreignXmlToDelimited(doc);
+          if (foreign.trim().isEmpty) {
+            await rejectEmpty('В XML не найдено записей для импорта.');
+            return;
+          }
+          await applyDelimited(foreign);
+          if (cancelled) return;
+        }
       } else {
         String content;
         if (ext == 'xlsx') {
           final sheets = BatchRoutingStorage.xlsxSheetNames(bytes);
           if (sheets.isEmpty) {
             if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(backgroundColor: Color(0xFFDC2626), content: Text('В XLSX не найдено листов для импорта.')));
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                  backgroundColor: Color(0xFFDC2626),
+                  content: Text('В XLSX не найдено листов для импорта.')));
             }
             return;
           }
@@ -1492,18 +2006,32 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
               builder: (ctx) => StatefulBuilder(
                 builder: (ctx, setLocal) => AlertDialog(
                   backgroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  title: const Text('Выберите лист Excel', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14)),
+                  title: const Text('Выберите лист Excel',
+                      style:
+                          TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                   content: DropdownButtonFormField<String>(
                     value: selectedSheet,
                     isExpanded: true,
-                    items: sheets.map((s) => DropdownMenuItem(value: s, child: Text(s, overflow: TextOverflow.ellipsis))).toList(),
-                    onChanged: (v) => setLocal(() => selectedSheet = v ?? selectedSheet),
-                    decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
+                    items: sheets
+                        .map((s) => DropdownMenuItem(
+                            value: s,
+                            child:
+                                Text(s, overflow: TextOverflow.ellipsis)))
+                        .toList(),
+                    onChanged: (v) =>
+                        setLocal(() => selectedSheet = v ?? selectedSheet),
+                    decoration: const InputDecoration(
+                        border: OutlineInputBorder(), isDense: true),
                   ),
                   actions: [
-                    TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
-                    ElevatedButton(onPressed: () => Navigator.pop(ctx, selectedSheet), child: const Text('Далее')),
+                    TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Отмена')),
+                    ElevatedButton(
+                        onPressed: () => Navigator.pop(ctx, selectedSheet),
+                        child: const Text('Далее')),
                   ],
                 ),
               ),
@@ -1511,38 +2039,40 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
             if (pickedSheet == null) return;
             selectedSheet = pickedSheet;
           }
-          content = BatchRoutingStorage.xlsxSheetToDelimitedText(bytes, sheetName: selectedSheet);
+          content = BatchRoutingStorage.xlsxSheetToDelimitedText(bytes,
+              sheetName: selectedSheet);
         } else {
           content = BatchRoutingStorage.decodeCustomerText(bytes);
         }
-
-        final prepared = await _showDelimitedImportDialog(content: content, fallbackTitle: baseName);
-        if (prepared == null) return;
-        imported = BatchRoutingStorage.parseCsvContent(
-          content,
-          fallbackTitle: (prepared['title'] as String?)?.trim().isNotEmpty == true ? (prepared['title'] as String).trim() : baseName,
-          columnMapping: (prepared['mapping'] as Map<String, int>),
-          hasHeaderOverride: prepared['hasHeader'] as bool?,
-          report: importReport,
-        );
-        importMode = prepared['mode'] as String?;
-        targetProjectId = prepared['targetProjectId'] as String?;
+        await applyDelimited(content);
+        if (cancelled) return;
       }
 
-      // Общий режим: добавить в существующую партию (для JSON/CSV/XLSX/TSV)
-      if (mounted && (importReport.totalRows > 0 || importReport.skipped.isNotEmpty || importReport.ignoredColumns.isNotEmpty)) {
+      // Общий режим: добавить в существующую партию (для JSON/CSV/XLSX/TSV/XML)
+      if (mounted &&
+          (importReport.totalRows > 0 ||
+              importReport.skipped.isNotEmpty ||
+              importReport.ignoredColumns.isNotEmpty)) {
         await _showImportReportDialog(importReport);
       }
 
-      if (importMode == 'existing' && targetProjectId != null && targetProjectId.isNotEmpty) {
+      final existingTargetId = targetProjectId;
+      if (importMode == 'existing' &&
+          existingTargetId != null &&
+          existingTargetId.isNotEmpty) {
         final existing = await BatchRoutingStorage.getProjects();
         BatchRoutingProject? target;
         for (final p in existing) {
-          if (p.id == targetProjectId) { target = p; break; }
+          if (p.id == existingTargetId) {
+            target = p;
+            break;
+          }
         }
         if (target == null) {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(backgroundColor: Color(0xFFDC2626), content: Text('Выбранная партия не найдена. Импорт отменён.')));
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                backgroundColor: Color(0xFFDC2626),
+                content: Text('Выбранная партия не найдена. Импорт отменён.')));
           }
           return;
         }
@@ -1553,11 +2083,17 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
         }
         await BatchRoutingStorage.saveProject(target);
         await _load();
-        final probesCount = imported.fold<int>(0, (sum, p) => sum + p.probes.length);
-        final samplesCount = imported.fold<int>(0, (sum, p) => sum + p.probes.fold<int>(0, (s2, pr) => s2 + pr.samples.length));
+        final probesCount =
+            imported.fold<int>(0, (sum, p) => sum + p.probes.length);
+        final samplesCount = imported.fold<int>(
+            0,
+            (sum, p) => sum + p.probes.fold<int>(0, (s2, pr) => s2 + pr.samples.length));
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(backgroundColor: const Color(0xFF059669), content: Text('Добавлено в партию "${target.displayBatchName}": проб $probesCount, образцов $samplesCount')),
+            SnackBar(
+                backgroundColor: const Color(0xFF059669),
+                content: Text(
+                    'Добавлено в партию "${target.displayBatchName}": проб $probesCount, образцов $samplesCount')),
           );
         }
         return;
@@ -1566,7 +2102,10 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
       if (imported.isEmpty) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(backgroundColor: Color(0xFFDC2626), content: Text('Не удалось распознать данные в файле. Проверьте разделитель и сопоставление колонок.')),
+            const SnackBar(
+                backgroundColor: Color(0xFFDC2626),
+                content: Text(
+                    'Не удалось распознать данные в файле. Проверьте разделитель и сопоставление колонок.')),
           );
         }
         return;
@@ -1577,21 +2116,27 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
       }
       await _load();
 
-      final probesCount = imported.fold<int>(0, (sum, p) => sum + p.probes.length);
-      final samplesCount = imported.fold<int>(0, (sum, p) => sum + p.probes.fold<int>(0, (s2, pr) => s2 + pr.samples.length));
+      final probesCount =
+          imported.fold<int>(0, (sum, p) => sum + p.probes.length);
+      final samplesCount = imported.fold<int>(
+          0,
+          (sum, p) => sum + p.probes.fold<int>(0, (s2, pr) => s2 + pr.samples.length));
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: const Color(0xFF059669),
-            content: Text('Импортировано партий: ${imported.length} • проб: $probesCount • образцов: $samplesCount'),
+            content: Text(
+                'Импортировано партий: ${imported.length} • проб: $probesCount • образцов: $samplesCount'),
           ),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(backgroundColor: const Color(0xFFDC2626), content: Text('Ошибка импорта: $e')),
+          SnackBar(
+              backgroundColor: const Color(0xFFDC2626),
+              content: Text('Ошибка импорта: $e')),
         );
       }
     }
@@ -1960,7 +2505,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
             ),
           IconButton(
             icon: const Icon(Icons.file_upload_outlined, color: Color(0xFF2563EB)),
-            tooltip: 'Импорт (.csv / .json)',
+            tooltip: 'Импорт (.csv / .json / .xml)',
             onPressed: _importBatchFromFile,
           ),
           if (_projects.isNotEmpty)
@@ -2051,7 +2596,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                         ),
                         const SizedBox(height: 6),
                         const Text(
-                          'Создайте новую партию или импортируйте готовый файл .csv / .json.',
+                          'Создайте новую партию или импортируйте готовый файл .csv / .json / .xml.',
                           textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                         ),
@@ -2079,7 +2624,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                               ),
                               onPressed: _importBatchFromFile,
                               icon: const Icon(Icons.file_upload_outlined),
-                              label: const Text('Импорт .csv / .json'),
+                              label: const Text('Импорт .csv / .json / .xml'),
                             ),
                           ],
                         ),
@@ -2155,6 +2700,8 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                                         BatchRoutingStorage.exportSummaryCsv(context: context, project: p);
                                       } else if (val == 'json') {
                                         BatchRoutingStorage.exportDesktopJson(context: context, project: p);
+                                      } else if (val == 'xml') {
+                                        BatchRoutingStorage.exportProjectsXml(context: context, projects: [p]);
                                       } else if (val == 'delete') {
                                         _confirmAndDeleteProject(p);
                                       }
@@ -2162,6 +2709,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                                     itemBuilder: (_) => const [
                                       PopupMenuItem(value: 'csv', child: Text('Экспорт в .csv')),
                                       PopupMenuItem(value: 'json', child: Text('Экспорт в .json')),
+                                      PopupMenuItem(value: 'xml', child: Text('Экспорт в .xml')),
                                       PopupMenuItem(value: 'delete', child: Text('Удалить', style: TextStyle(color: Color(0xFFDC2626)))),
                                     ],
                                   ),
@@ -2752,9 +3300,18 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
     if (isDesktop) {
       final dir = await _ensurePhotosDir();
+      final operatorName = await DeviceOperatorService.getOperatorName();
+      final safeName = BatchRoutingStorage._safeExportFolder(_project.displayBatchName);
+      final csvStr = BatchRoutingStorage._buildCsvForProjects([_project], operatorName);
+      final csvBytes = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(csvStr)];
+      await File('${dir.path}${Platform.pathSeparator}Сводка_$safeName.csv').writeAsBytes(csvBytes, flush: true);
+      final jsonStr = const JsonEncoder.withIndent('  ').convert({'deviceOperator': operatorName, 'project': _project.toJson()});
+      await File('${dir.path}${Platform.pathSeparator}Партия_$safeName.json').writeAsString(jsonStr, flush: true);
+      await File('${dir.path}${Platform.pathSeparator}Партия_$safeName.xml')
+          .writeAsString(BatchRoutingStorage.projectsToXml([_project], operatorName: operatorName), flush: true);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Фото сохранены в папке:\n${dir.path}')));
-      await BatchRoutingStorage._openExportLocation(files.first.path);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Фото и сводка сохранены в папке:\n${dir.path}')));
+      await BatchRoutingStorage._openExportLocation(dir.path);
       return;
     }
     final operatorName = await DeviceOperatorService.getOperatorName();
@@ -4104,6 +4661,15 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+              TextButton(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  await _autoSaveSilently();
+                  if (!mounted) return;
+                  await BatchRoutingStorage.exportProjectsXml(context: context, projects: [_project]);
+                },
+                child: const Text('XML (весь проект)'),
+              ),
               TextButton(
                 onPressed: () async {
                   Navigator.pop(ctx);
