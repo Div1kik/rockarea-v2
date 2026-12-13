@@ -256,7 +256,7 @@ class MainMenuScreen extends StatelessWidget {
                   LayoutBuilder(
                     builder: (context, grid) {
                       const double gap = 14.0;
-                      final int columns = grid.maxWidth >= 1080 ? 3 : (grid.maxWidth >= 720 ? 2 : 1);
+                      final int columns = grid.maxWidth >= 1000 ? 3 : (grid.maxWidth >= 620 ? 2 : 1);
                       final double cardWidth = (grid.maxWidth - gap * (columns - 1)) / columns;
                       return Wrap(
                         spacing: gap,
