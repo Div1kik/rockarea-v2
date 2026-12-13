@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:archive/archive.dart';
 import 'package:excel/excel.dart' hide Border;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -755,6 +756,278 @@ class BatchRoutingStorage {
       }
     }
     return out;
+  }
+
+  static String _archiveSafeName(String raw) {
+    final base = raw.replaceAll('\\', '/').split('/').last;
+    final cleaned =
+        base.replaceAll(RegExp(r'[\\/:*?"<>|\r\n\t]'), '_').trim();
+    return cleaned.isEmpty ? 'photo.jpg' : cleaned;
+  }
+
+  static String bundlePhotoKey(int projectIndex, int probeIndex,
+          [int? sampleIndex]) =>
+      sampleIndex == null
+          ? 'proj$projectIndex.p$probeIndex'
+          : 'proj$projectIndex.s${probeIndex}_$sampleIndex';
+
+  /// Собирает ZIP-архив партии: файл партии (JSON+XML), сводка CSV и фото.
+  static Future<List<int>> buildProjectBundleBytes(
+    List<BatchRoutingProject> projects, {
+    required String operatorName,
+  }) async {
+    final archive = Archive();
+    final multi = projects.length > 1;
+
+    void addText(String name, String text) {
+      final bytes = utf8.encode(text);
+      final file = ArchiveFile(name, bytes.length, bytes);
+      archive.addFile(file);
+    }
+
+    for (var pi = 0; pi < projects.length; pi++) {
+      final project = projects[pi];
+      final safe = _safeExportFolder(project.displayBatchName);
+      final prefix = multi ? 'Партии/$safe/' : '';
+      final photoRefs = <String, String>{};
+
+      Future<void> addPhoto(String refKey, String? path) async {
+        if (path == null || path.isEmpty) return;
+        try {
+          final bytes = await File(path).readAsBytes();
+          if (bytes.isEmpty) return;
+          final name = '$prefix'
+              'Photos/${refKey}_${_archiveSafeName(path)}';
+          final file = ArchiveFile(name, bytes.length, bytes);
+          file.compress = false;
+          archive.addFile(file);
+          photoRefs[refKey] = name;
+        } catch (_) {
+          // фото недоступно — просто не включаем в архив
+        }
+      }
+
+      for (var pr = 0; pr < project.probes.length; pr++) {
+        final probe = project.probes[pr];
+        await addPhoto(bundlePhotoKey(pi, pr), probe.photoPath);
+        for (var si = 0; si < probe.samples.length; si++) {
+          await addPhoto(
+              bundlePhotoKey(pi, pr, si), probe.samples[si].photoPath);
+        }
+      }
+
+      addText(
+          '$prefixПартия_$safe.json',
+          const JsonEncoder.withIndent('  ').convert({
+            'format': 'rockarea-bundle',
+            'version': 1,
+            'deviceOperator': operatorName,
+            'project': project.toJson(),
+            'photoRefs': photoRefs,
+          }));
+      addText('$prefixПартия_$safe.xml',
+          projectsToXml([project], operatorName: operatorName));
+      final csvStr = _buildCsvForProjects([project], operatorName);
+      addText('$prefixСводка_$safe.csv', '\uFEFF$csvStr');
+    }
+
+    addText(
+        'README.txt',
+        'Архив партии RockArea\n\n'
+        'Внутри: файл партии (JSON/XML), сводка CSV и папка Photos с фотографиями.\n'
+        'Импорт: в RockArea выберите «Импорт» и укажите этот ZIP — фото восстановятся автоматически.\n'
+        'Просмотр на ПК: откройте ZIP в проводнике Windows.\n');
+
+    return ZipEncoder().encode(archive) ?? <int>[];
+  }
+
+  static Future<void> exportProjectsBundle({
+    required BuildContext context,
+    required List<BatchRoutingProject> projects,
+    bool shareImmediately = false,
+  }) async {
+    if (projects.isEmpty) return;
+    for (final p in projects) {
+      await saveProject(p);
+    }
+    if (!context.mounted) return;
+    final operatorName = await DeviceOperatorService.ensureOperatorName(context);
+    final bytes =
+        await buildProjectBundleBytes(projects, operatorName: operatorName);
+    final safeName = projects.length == 1
+        ? _safeExportFolder(projects.first.displayBatchName)
+        : '${projects.length}_партий';
+    final file = await _writeExportFile(
+      'Партия_$safeName.zip',
+      bytes,
+      dialogTitle: 'Сохранить архив партии',
+      subFolder: projects.length == 1 ? projects.first.displayBatchName : null,
+    );
+    if (file == null || !context.mounted) return;
+
+    final isDesktop =
+        !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+    final shareText = projects.length == 1
+        ? 'Партия RockArea: ${projects.first.displayBatchName} (файл + фото)'
+        : 'Партии RockArea: ${projects.length} (файлы + фото)';
+
+    if (!isDesktop && shareImmediately) {
+      await Share.shareXFiles([XFile(file.path)], text: shareText);
+      if (!context.mounted) return;
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFF7C3AED),
+        content: Text('ZIP-архив сохранён: ${projects.length} парт.\n${file.path}'),
+        action: isDesktop
+            ? SnackBarAction(
+                label: 'Открыть папку',
+                textColor: Colors.white,
+                onPressed: () => _openExportLocation(file.path),
+              )
+            : shareImmediately
+                ? null
+                : SnackBarAction(
+                    label: 'Поделиться',
+                    textColor: Colors.white,
+                    onPressed: () =>
+                        Share.shareXFiles([XFile(file.path)], text: shareText),
+                  ),
+      ),
+    );
+  }
+
+  static Map<String, dynamic>? readBundleManifest(Archive archive) {
+    Map<String, dynamic>? fallback;
+    for (final file in archive.files) {
+      final name = file.name.replaceAll('\\', '/').toLowerCase();
+      if (!name.endsWith('.json')) continue;
+      try {
+        final decoded = jsonDecode(utf8.decode(file.content as List<int>));
+        if (decoded is! Map<String, dynamic>) continue;
+        if (decoded.containsKey('photoRefs') || decoded['project'] is Map) {
+          return decoded;
+        }
+        if (decoded['projects'] is List || decoded.containsKey('probes')) {
+          fallback ??= decoded;
+        }
+      } catch (_) {
+        // не наш JSON — пропускаем
+      }
+    }
+    return fallback;
+  }
+
+  static String? readBundleNativeXml(Archive archive) {
+    for (final file in archive.files) {
+      final name = file.name.replaceAll('\\', '/').toLowerCase();
+      if (!name.endsWith('.xml')) continue;
+      try {
+        final text = utf8.decode(file.content as List<int>);
+        if (text.contains('<rockarea')) return text;
+      } catch (_) {
+        // пропускаем битый XML
+      }
+    }
+    return null;
+  }
+
+  static Future<Directory> ensureBundlePhotosDir(String batchName) async {
+    final token = _safeExportFolder(batchName);
+    if (kIsWeb) return Directory('RockArea/Photos/$token');
+    final isDesktop =
+        Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+    if (!isDesktop) {
+      final visible = Directory(
+          '/storage/emulated/0/Documents/RockArea/Photos/$token');
+      try {
+        if (!await visible.exists()) await visible.create(recursive: true);
+        return visible;
+      } catch (_) {
+        // нет доступа к Documents — используем приватную папку
+      }
+      final base =
+          await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
+      final dir = Directory('${base.path}/RockArea/Photos/$token');
+      if (!await dir.exists()) await dir.create(recursive: true);
+      return dir;
+    }
+    final base = await getApplicationDocumentsDirectory();
+    final dir = Directory('${base.path}/RockArea/Photos/$token');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return dir;
+  }
+
+  /// Извлекает фото из ZIP в targetDir и привязывает их к пробе/образцам.
+  static Future<int> extractBundlePhotosForProject({
+    required Archive archive,
+    required Directory targetDir,
+    required Map<String, dynamic>? manifest,
+    required BatchRoutingProject project,
+    required int projectIndex,
+    String archivePrefix = '',
+  }) async {
+    final refsRaw = manifest?['photoRefs'];
+    final refs = refsRaw is Map
+        ? refsRaw.map((k, v) => MapEntry(k.toString(), v.toString()))
+        : <String, String>{};
+    final extracted = <String, String>{};
+    final byKey = <String, String>{};
+    final keyRe = RegExp(r'^(proj\d+\.(?:p\d+|s\d+_\d+))_');
+
+    for (final file in archive.files) {
+      final name = file.name.replaceAll('\\', '/');
+      final lower = name.toLowerCase();
+      if (!lower.startsWith(archivePrefix.toLowerCase())) continue;
+      final isPhoto = lower.endsWith('.jpg') ||
+          lower.endsWith('.jpeg') ||
+          lower.endsWith('.png') ||
+          lower.endsWith('.webp') ||
+          lower.endsWith('.gif') ||
+          lower.endsWith('.bmp') ||
+          lower.endsWith('.heic');
+      if (!isPhoto) continue;
+      final base = _archiveSafeName(name);
+      var outPath = '${targetDir.path}${Platform.pathSeparator}$base';
+      var suffix = 2;
+      while (await File(outPath).exists()) {
+        final dot = base.lastIndexOf('.');
+        final stem = dot > 0 ? base.substring(0, dot) : base;
+        final extName = dot > 0 ? base.substring(dot) : '';
+        outPath = '${targetDir.path}${Platform.pathSeparator}${stem}_$suffix$extName';
+        suffix++;
+      }
+      try {
+        final bytes = file.content as List<int>;
+        await File(outPath).writeAsBytes(bytes, flush: true);
+        extracted[name] = outPath;
+        final match = keyRe.firstMatch(base);
+        if (match != null) byKey[match.group(1)!] = outPath;
+      } catch (_) {
+        // один битый файл не должен ломать весь импорт
+      }
+    }
+
+    var restored = 0;
+    for (var pr = 0; pr < project.probes.length; pr++) {
+      final probe = project.probes[pr];
+      final probeKey = bundlePhotoKey(projectIndex, pr);
+      final probePath = extracted[refs[probeKey]] ?? byKey[probeKey];
+      if (probePath != null) {
+        probe.photoPath = probePath;
+        restored++;
+      }
+      for (var si = 0; si < probe.samples.length; si++) {
+        final sampleKey = bundlePhotoKey(projectIndex, pr, si);
+        final samplePath = extracted[refs[sampleKey]] ?? byKey[sampleKey];
+        if (samplePath != null) {
+          probe.samples[si].photoPath = samplePath;
+          restored++;
+        }
+      }
+    }
+    return restored;
   }
 
   static Future<void> exportProjectsCsv({
@@ -1726,6 +1999,7 @@ class BatchRoutingStorage {
 class DelimitedImportReport {
   int totalRows = 0;
   int importedSamples = 0;
+  int restoredPhotos = 0;
   final List<String> skipped = <String>[];
   final List<String> ignoredColumns = <String>[];
 }
@@ -1869,6 +2143,13 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
               TextButton(
                 onPressed: () async {
                   Navigator.pop(ctx);
+                  await BatchRoutingStorage.exportProjectsBundle(context: context, projects: targets);
+                },
+                child: const Text('ZIP + фото'),
+              ),
+              TextButton(
+                onPressed: () async {
+                  Navigator.pop(ctx);
                   await BatchRoutingStorage.exportProjectsXml(context: context, projects: targets);
                 },
                 child: const Text('XML'),
@@ -1910,7 +2191,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
     try {
       final picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['json', 'csv', 'tsv', 'txt', 'xlsx', 'xml'],
+        allowedExtensions: ['json', 'csv', 'tsv', 'txt', 'xlsx', 'xml', 'zip'],
       );
       if (picked == null || picked.files.isEmpty) return;
       final path = picked.files.first.path;
@@ -1920,7 +2201,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
       final bytes = await file.readAsBytes();
       final ext = path.split('.').last.toLowerCase();
       final baseName = picked.files.first.name.replaceAll(
-          RegExp(r'\.(json|csv|tsv|txt|xlsx|xml)$', caseSensitive: false), '');
+          RegExp(r'\.(json|csv|tsv|txt|xlsx|xml|zip)$', caseSensitive: false), '');
 
       List<BatchRoutingProject> imported = [];
       final importReport = DelimitedImportReport();
@@ -1958,7 +2239,46 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
         return true;
       }
 
-      if (ext == 'json') {
+      if (ext == 'zip') {
+        final archive = ZipDecoder().decodeBytes(bytes);
+        final manifest = BatchRoutingStorage.readBundleManifest(archive);
+        if (manifest != null) {
+          imported = BatchRoutingStorage.parseJsonContent(
+            jsonEncode(manifest),
+            report: importReport,
+          );
+        } else {
+          final xmlText = BatchRoutingStorage.readBundleNativeXml(archive);
+          if (xmlText == null) {
+            await rejectEmpty('В ZIP не найден файл партии RockArea.');
+            return;
+          }
+          imported = BatchRoutingStorage.parseInternalXml(
+            XmlDocument.parse(xmlText),
+            report: importReport,
+          );
+        }
+        if (imported.isEmpty) {
+          await rejectEmpty('Не удалось восстановить партию из ZIP.');
+          return;
+        }
+        for (var i = 0; i < imported.length; i++) {
+          final dir = await BatchRoutingStorage.ensureBundlePhotosDir(
+              imported[i].displayBatchName);
+          final safe = BatchRoutingStorage._safeExportFolder(
+              imported[i].displayBatchName);
+          final prefix = imported.length > 1 ? 'Партии/$safe/' : '';
+          importReport.restoredPhotos +=
+              await BatchRoutingStorage.extractBundlePhotosForProject(
+            archive: archive,
+            targetDir: dir,
+            manifest: manifest,
+            project: imported[i],
+            projectIndex: i,
+            archivePrefix: prefix,
+          );
+        }
+      } else if (ext == 'json') {
         final content = BatchRoutingStorage.decodeCustomerText(bytes);
         if (BatchRoutingStorage.isInternalJsonText(content)) {
           imported = BatchRoutingStorage.parseJsonContent(content,
@@ -2093,7 +2413,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
             SnackBar(
                 backgroundColor: const Color(0xFF059669),
                 content: Text(
-                    'Добавлено в партию "${target.displayBatchName}": проб $probesCount, образцов $samplesCount')),
+                    'Добавлено в партию "${target.displayBatchName}": проб $probesCount, образцов $samplesCount${importReport.restoredPhotos > 0 ? ' • фото: ${importReport.restoredPhotos}' : ''}')),
           );
         }
         return;
@@ -2127,7 +2447,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
           SnackBar(
             backgroundColor: const Color(0xFF059669),
             content: Text(
-                'Импортировано партий: ${imported.length} • проб: $probesCount • образцов: $samplesCount'),
+                'Импортировано партий: ${imported.length} • проб: $probesCount • образцов: $samplesCount${importReport.restoredPhotos > 0 ? ' • фото: ${importReport.restoredPhotos}' : ''}'),
           ),
         );
       }
@@ -2165,6 +2485,8 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
               children: [
                 _importReportLine('Строк с данными', '${report.totalRows}'),
                 _importReportLine('Создано образцов', '${report.importedSamples}'),
+                if (report.restoredPhotos > 0)
+                  _importReportLine('Восстановлено фото', '${report.restoredPhotos}'),
                 _importReportLine('Пропущено строк', '${report.skipped.length}'),
                 if (report.skipped.isNotEmpty) ...[
                   const SizedBox(height: 10),
@@ -2505,7 +2827,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
             ),
           IconButton(
             icon: const Icon(Icons.file_upload_outlined, color: Color(0xFF2563EB)),
-            tooltip: 'Импорт (.csv / .json / .xml)',
+            tooltip: 'Импорт (.csv / .json / .xml / .zip)',
             onPressed: _importBatchFromFile,
           ),
           if (_projects.isNotEmpty)
@@ -2596,7 +2918,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                         ),
                         const SizedBox(height: 6),
                         const Text(
-                          'Создайте новую партию или импортируйте готовый файл .csv / .json / .xml.',
+                          'Создайте новую партию или импортируйте готовый файл .csv / .json / .xml / .zip.',
                           textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                         ),
@@ -2624,7 +2946,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                               ),
                               onPressed: _importBatchFromFile,
                               icon: const Icon(Icons.file_upload_outlined),
-                              label: const Text('Импорт .csv / .json / .xml'),
+                              label: const Text('Импорт файла'),
                             ),
                           ],
                         ),
@@ -2702,6 +3024,8 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                                         BatchRoutingStorage.exportDesktopJson(context: context, project: p);
                                       } else if (val == 'xml') {
                                         BatchRoutingStorage.exportProjectsXml(context: context, projects: [p]);
+                                      } else if (val == 'zip') {
+                                        BatchRoutingStorage.exportProjectsBundle(context: context, projects: [p]);
                                       } else if (val == 'delete') {
                                         _confirmAndDeleteProject(p);
                                       }
@@ -2710,6 +3034,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                                       PopupMenuItem(value: 'csv', child: Text('Экспорт в .csv')),
                                       PopupMenuItem(value: 'json', child: Text('Экспорт в .json')),
                                       PopupMenuItem(value: 'xml', child: Text('Экспорт в .xml')),
+                                      PopupMenuItem(value: 'zip', child: Text('ZIP + фото')),
                                       PopupMenuItem(value: 'delete', child: Text('Удалить', style: TextStyle(color: Color(0xFFDC2626)))),
                                     ],
                                   ),
@@ -3279,63 +3604,52 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
   }
 
   Future<void> _exportPhotos() async {
-    final files = <XFile>[];
-    for (final probe in _project.probes) {
-      final pp = probe.photoPath;
-      if (pp != null && pp.isNotEmpty && await File(pp).exists()) {
-        files.add(XFile(pp));
-      }
-      for (final s in probe.samples) {
-        final sp = s.photoPath;
-        if (sp != null && sp.isNotEmpty && await File(sp).exists()) {
-          files.add(XFile(sp));
-        }
-      }
-    }
-    if (files.isEmpty) {
+    final photos = await BatchRoutingStorage.collectProjectPhotoFiles(_project);
+    if (photos.isEmpty) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('В партии нет сохранённых фото.')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('В партии нет сохранённых фото.')));
       return;
     }
-    final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+    final isDesktop =
+        !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
     if (isDesktop) {
       final dir = await _ensurePhotosDir();
       final operatorName = await DeviceOperatorService.getOperatorName();
-      final safeName = BatchRoutingStorage._safeExportFolder(_project.displayBatchName);
-      final csvStr = BatchRoutingStorage._buildCsvForProjects([_project], operatorName);
+      final safeName =
+          BatchRoutingStorage._safeExportFolder(_project.displayBatchName);
+      final csvStr =
+          BatchRoutingStorage._buildCsvForProjects([_project], operatorName);
       final csvBytes = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(csvStr)];
-      await File('${dir.path}${Platform.pathSeparator}Сводка_$safeName.csv').writeAsBytes(csvBytes, flush: true);
-      final jsonStr = const JsonEncoder.withIndent('  ').convert({'deviceOperator': operatorName, 'project': _project.toJson()});
-      await File('${dir.path}${Platform.pathSeparator}Партия_$safeName.json').writeAsString(jsonStr, flush: true);
+      await File('${dir.path}${Platform.pathSeparator}Сводка_$safeName.csv')
+          .writeAsBytes(csvBytes, flush: true);
+      final jsonStr = const JsonEncoder.withIndent('  ').convert(
+          {'deviceOperator': operatorName, 'project': _project.toJson()});
+      await File('${dir.path}${Platform.pathSeparator}Партия_$safeName.json')
+          .writeAsString(jsonStr, flush: true);
       await File('${dir.path}${Platform.pathSeparator}Партия_$safeName.xml')
-          .writeAsString(BatchRoutingStorage.projectsToXml([_project], operatorName: operatorName), flush: true);
+          .writeAsString(
+              BatchRoutingStorage.projectsToXml([_project],
+                  operatorName: operatorName),
+              flush: true);
+      final bundle = await BatchRoutingStorage.buildProjectBundleBytes(
+          [_project],
+          operatorName: operatorName);
+      await File('${dir.path}${Platform.pathSeparator}Партия_$safeName.zip')
+          .writeAsBytes(bundle, flush: true);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Фото и сводка сохранены в папке:\n${dir.path}')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(
+              'Фото, сводка и ZIP-архив сохранены в папке:\n${dir.path}')));
       await BatchRoutingStorage._openExportLocation(dir.path);
       return;
     }
-    final operatorName = await DeviceOperatorService.getOperatorName();
-    final batchFolder = _project.displayBatchName;
-    final safeName = BatchRoutingStorage._safeExportFolder(batchFolder);
-    final csvStr = BatchRoutingStorage._buildCsvForProjects([_project], operatorName);
-    final csvBytes = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(csvStr)];
-    final summaryCsv = await BatchRoutingStorage._writeExportFile(
-      'Сводка_$safeName.csv',
-      csvBytes,
-      dialogTitle: 'Сохранить сводку',
-      subFolder: batchFolder,
-    );
-    if (summaryCsv != null) files.add(XFile(summaryCsv.path));
-    final jsonStr = const JsonEncoder.withIndent('  ').convert({'deviceOperator': operatorName, 'project': _project.toJson()});
-    final summaryJson = await BatchRoutingStorage._writeExportFile(
-      'Партия_$safeName.json',
-      utf8.encode(jsonStr),
-      dialogTitle: 'Сохранить партию',
-      subFolder: batchFolder,
-    );
-    if (summaryJson != null) files.add(XFile(summaryJson.path));
     if (!mounted) return;
-    await Share.shareXFiles(files, text: 'Партия RockArea: ${_project.displayBatchName} (фото + сводка)');
+    await BatchRoutingStorage.exportProjectsBundle(
+      context: context,
+      projects: [_project],
+      shareImmediately: true,
+    );
   }
 
   Future<void> _pickPhotoAreasForProbe(ProbeGroup probe) async {
@@ -3450,7 +3764,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             if (!kIsWeb && !Platform.isWindows && !Platform.isLinux && !Platform.isMacOS)
               IconButton(
                 icon: const Icon(Icons.photo_library_outlined, color: Color(0xFF7C3AED)),
-                tooltip: 'Фото (выгрузить)',
+                tooltip: 'Фото + сводка (ZIP)',
                 onPressed: _exportPhotos,
               ),
             IconButton(
@@ -4661,6 +4975,15 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+              TextButton(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  await _autoSaveSilently();
+                  if (!mounted) return;
+                  await BatchRoutingStorage.exportProjectsBundle(context: context, projects: [_project]);
+                },
+                child: const Text('ZIP + фото'),
+              ),
               TextButton(
                 onPressed: () async {
                   Navigator.pop(ctx);

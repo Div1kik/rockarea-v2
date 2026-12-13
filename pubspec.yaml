@@ -17,6 +17,7 @@ dependencies:
   share_plus: ^9.0.0
   shared_preferences: ^2.2.3
   xml: ^6.5.0
+  archive: ^3.6.1
 
 dev_dependencies:
   flutter_test:
