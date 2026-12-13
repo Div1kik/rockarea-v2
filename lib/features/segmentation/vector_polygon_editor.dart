@@ -167,6 +167,49 @@ class _VectorPolygonEditorState extends State<VectorPolygonEditor> {
     }
   }
 
+  void _toggleA4Calibration() {
+    setState(() {
+      _isA4CalibMode = !_isA4CalibMode;
+      if (_isA4CalibMode) {
+        _isLassoMode = false;
+        _isEraserMode = false;
+        _activePointIndex = -1;
+        _activePolygonIndex = -1;
+        _isDraggingWholeObject = false;
+        _targetNodeLocal = null;
+        _lassoPoints.clear();
+        _eraserStroke.clear();
+        _transformController.value = Matrix4.identity();
+      }
+    });
+  }
+
+  Future<void> _autoDetectA4() async {
+    var decoded = _decodedImage;
+    if (decoded == null) {
+      final bytes = await File(widget.imagePath).readAsBytes();
+      decoded = img.decodeImage(bytes);
+      if (decoded == null) return;
+    }
+    final corners = A4Detector.detectA4Corners(decoded);
+    if (!mounted) return;
+    setState(() {
+      _decodedImage = decoded;
+      _a4Corners = corners;
+    });
+  }
+
+  void _resetA4Frame() {
+    setState(() {
+      _a4Corners = const [
+        Offset(0.06, 0.05),
+        Offset(0.94, 0.05),
+        Offset(0.94, 0.95),
+        Offset(0.06, 0.95),
+      ];
+    });
+  }
+
   Size _getCurrentCanvasSize() {
     final RenderBox? box = _canvasKey.currentContext?.findRenderObject() as RenderBox?;
     if (box != null && box.hasSize && box.size.width > 0 && box.size.height > 0) {
@@ -680,6 +723,79 @@ class _VectorPolygonEditorState extends State<VectorPolygonEditor> {
     }
   }
 
+  Widget _buildCanvasStack(Size canvasSize) {
+    final List<Offset> a4Screen = _a4Corners
+        .map((p) => Offset(p.dx * canvasSize.width, p.dy * canvasSize.height))
+        .toList();
+
+    return SizedBox(
+      key: _canvasKey,
+      width: canvasSize.width,
+      height: canvasSize.height,
+      child: Stack(
+        fit: StackFit.expand,
+        clipBehavior: Clip.none,
+        children: [
+          Image.file(File(widget.imagePath), fit: BoxFit.fill),
+
+          if (_isA4CalibMode && _a4Corners.length == 4)
+            CustomPaint(painter: _A4FrameOnlyPainter(corners: a4Screen)),
+
+          CustomPaint(
+            painter: _CleanPolygonPainter(
+              polygons: _polygons,
+              activeIndex: _activePolygonIndex,
+              activePointIndex: _activePointIndex,
+              lassoPoints: _lassoPoints,
+              eraserStroke: _eraserStroke,
+              eraserRadius: _eraserRadius,
+            ),
+          ),
+
+          if (_isA4CalibMode && _a4Corners.length == 4)
+            for (int i = 0; i < _a4Corners.length; i++)
+              Positioned(
+                left: _a4Corners[i].dx * canvasSize.width - 32,
+                top: _a4Corners[i].dy * canvasSize.height - 32,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onPanUpdate: (details) {
+                    setState(() {
+                      final currentX = _a4Corners[i].dx * canvasSize.width + details.delta.dx;
+                      final currentY = _a4Corners[i].dy * canvasSize.height + details.delta.dy;
+                      _a4Corners[i] = Offset(
+                        (currentX / canvasSize.width).clamp(0.0, 1.0),
+                        (currentY / canvasSize.height).clamp(0.0, 1.0),
+                      );
+                      _targetNodeLocal = Offset(currentX, currentY);
+                    });
+                    _recalculateScale(canvasSize);
+                  },
+                  onPanEnd: (_) => setState(() => _targetNodeLocal = null),
+                  onPanCancel: () => setState(() => _targetNodeLocal = null),
+                  child: Container(
+                    width: 64,
+                    height: 64,
+                    alignment: Alignment.center,
+                    color: Colors.transparent,
+                    child: Container(
+                      width: 24,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF2563EB),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 3),
+                        boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 6, offset: Offset(0, 2))],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final double imgAspect = (_decodedImage != null && _decodedImage!.height > 0)
@@ -745,84 +861,17 @@ class _VectorPolygonEditorState extends State<VectorPolygonEditor> {
                 Expanded(
                   child: Stack(
                     children: [
-                      InteractiveViewer(
-                        transformationController: _transformController,
-                        minScale: 1.0,
-                        maxScale: 4.5,
-                        panEnabled: !_isA4CalibMode && !isManipulating,
-                        scaleEnabled: !_isA4CalibMode && !isManipulating,
-                        child: Center(
-                          child: SizedBox(
-                            key: _canvasKey,
-                            width: canvasSize.width,
-                            height: canvasSize.height,
-                            child: Stack(
-                              fit: StackFit.expand,
-                              clipBehavior: Clip.none,
-                              children: [
-                                Image.file(File(widget.imagePath), fit: BoxFit.fill),
-
-                                if (_isA4CalibMode && _a4Corners.length == 4)
-                                  CustomPaint(
-                                    painter: _A4FrameOnlyPainter(
-                                      corners: _a4Corners.map((p) => Offset(p.dx * canvasSize.width, p.dy * canvasSize.height)).toList(),
-                                    ),
-                                  ),
-
-                                CustomPaint(
-                                  painter: _CleanPolygonPainter(
-                                    polygons: _polygons,
-                                    activeIndex: _activePolygonIndex,
-                                    activePointIndex: _activePointIndex,
-                                    lassoPoints: _lassoPoints,
-                                    eraserStroke: _eraserStroke,
-                                    eraserRadius: _eraserRadius,
-                                  ),
-                                ),
-
-                                if (_isA4CalibMode && _a4Corners.length == 4)
-                                  for (int i = 0; i < _a4Corners.length; i++)
-                                    Positioned(
-                                      left: _a4Corners[i].dx * canvasSize.width - 32,
-                                      top: _a4Corners[i].dy * canvasSize.height - 32,
-                                      child: GestureDetector(
-                                        behavior: HitTestBehavior.opaque,
-                                        onPanUpdate: (details) {
-                                          setState(() {
-                                            final currentX = _a4Corners[i].dx * canvasSize.width + details.delta.dx;
-                                            final currentY = _a4Corners[i].dy * canvasSize.height + details.delta.dy;
-                                            _a4Corners[i] = Offset(
-                                              (currentX / canvasSize.width).clamp(0.0, 1.0),
-                                              (currentY / canvasSize.height).clamp(0.0, 1.0),
-                                            );
-                                            _targetNodeLocal = Offset(currentX, currentY);
-                                          });
-                                          _recalculateScale(canvasSize);
-                                        },
-                                        onPanEnd: (_) => setState(() => _targetNodeLocal = null),
-                                        child: Container(
-                                          width: 64,
-                                          height: 64,
-                                          alignment: Alignment.center,
-                                          color: Colors.transparent,
-                                          child: Container(
-                                            width: 24,
-                                            height: 24,
-                                            decoration: BoxDecoration(
-                                              color: const Color(0xFF2563EB),
-                                              shape: BoxShape.circle,
-                                              border: Border.all(color: Colors.white, width: 3),
-                                              boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 6, offset: Offset(0, 2))],
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                              ],
-                            ),
-                          ),
+                      if (_isA4CalibMode)
+                        Center(child: _buildCanvasStack(canvasSize))
+                      else
+                        InteractiveViewer(
+                          transformationController: _transformController,
+                          minScale: 1.0,
+                          maxScale: 4.5,
+                          panEnabled: !isManipulating,
+                          scaleEnabled: !isManipulating,
+                          child: Center(child: _buildCanvasStack(canvasSize)),
                         ),
-                      ),
 
                       if (!_isA4CalibMode)
                         Positioned.fill(
@@ -920,51 +969,86 @@ class _VectorPolygonEditorState extends State<VectorPolygonEditor> {
                               borderRadius: BorderRadius.circular(30),
                               boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 10, offset: Offset(0, 3))],
                             ),
-                            child: SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  TextButton.icon(
-                                    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
-                                    onPressed: () => setState(() {
-                                      _isA4CalibMode = !_isA4CalibMode;
-                                      _isLassoMode = false;
-                                      _isEraserMode = false;
-                                      _activePointIndex = -1;
-                                    }),
-                                    icon: Icon(Icons.crop_free, size: 16, color: _isA4CalibMode ? const Color(0xFF2563EB) : const Color(0xFF475569)),
-                                    label: Text(_isA4CalibMode ? 'Готово' : 'А4',
-                                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _isA4CalibMode ? const Color(0xFF2563EB) : const Color(0xFF475569))),
+                            child: _isA4CalibMode
+                                ? SingleChildScrollView(
+                                    scrollDirection: Axis.horizontal,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(Icons.touch_app, size: 16, color: Color(0xFF2563EB)),
+                                        const SizedBox(width: 6),
+                                        const Text(
+                                          'Двигайте синие углы по границам листа А4',
+                                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        TextButton.icon(
+                                          style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
+                                          onPressed: _autoDetectA4,
+                                          icon: const Icon(Icons.auto_awesome, size: 16, color: Color(0xFF0F766E)),
+                                          label: const Text('Авто', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0F766E))),
+                                        ),
+                                        TextButton.icon(
+                                          style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
+                                          onPressed: _resetA4Frame,
+                                          icon: const Icon(Icons.restart_alt, size: 16, color: Color(0xFF64748B)),
+                                          label: const Text('Сброс', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B))),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        ElevatedButton.icon(
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: const Color(0xFF2563EB),
+                                            foregroundColor: Colors.white,
+                                            elevation: 0,
+                                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                                          ),
+                                          onPressed: _toggleA4Calibration,
+                                          icon: const Icon(Icons.check, size: 15),
+                                          label: const Text('Готово', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                : SingleChildScrollView(
+                                    scrollDirection: Axis.horizontal,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        TextButton.icon(
+                                          style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
+                                          onPressed: _toggleA4Calibration,
+                                          icon: const Icon(Icons.crop_free, size: 16, color: Color(0xFF475569)),
+                                          label: const Text('Рамка А4', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF475569))),
+                                        ),
+                                        Container(width: 1, height: 16, color: const Color(0xFFE2E8F0)),
+                                        IconButton(
+                                          icon: Icon(Icons.gesture, size: 18, color: _isLassoMode ? const Color(0xFFF97316) : const Color(0xFF475569)),
+                                          tooltip: 'Лассо',
+                                          onPressed: () => setState(() {
+                                            _isLassoMode = !_isLassoMode;
+                                            _isA4CalibMode = false;
+                                            _isEraserMode = false;
+                                          }),
+                                        ),
+                                        IconButton(
+                                          icon: Icon(Icons.auto_fix_high, size: 18, color: _isEraserMode ? const Color(0xFFDC2626) : const Color(0xFF475569)),
+                                          tooltip: 'Ластик среза лучей',
+                                          onPressed: () => setState(() {
+                                            _isEraserMode = !_isEraserMode;
+                                            _isLassoMode = false;
+                                            _isA4CalibMode = false;
+                                          }),
+                                        ),
+                                        Container(width: 1, height: 16, color: const Color(0xFFE2E8F0)),
+                                        IconButton(
+                                          icon: const Icon(Icons.calculate_outlined, size: 20, color: Color(0xFF2563EB)),
+                                          tooltip: 'Результаты испытаний',
+                                          onPressed: _polygons.isNotEmpty ? _openStrengthCalculator : null,
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                                  Container(width: 1, height: 16, color: const Color(0xFFE2E8F0)),
-                                  IconButton(
-                                    icon: Icon(Icons.gesture, size: 18, color: _isLassoMode ? const Color(0xFFF97316) : const Color(0xFF475569)),
-                                    tooltip: 'Лассо',
-                                    onPressed: () => setState(() {
-                                      _isLassoMode = !_isLassoMode;
-                                      _isA4CalibMode = false;
-                                      _isEraserMode = false;
-                                    }),
-                                  ),
-                                  IconButton(
-                                    icon: Icon(Icons.auto_fix_high, size: 18, color: _isEraserMode ? const Color(0xFFDC2626) : const Color(0xFF475569)),
-                                    tooltip: 'Ластик среза лучей',
-                                    onPressed: () => setState(() {
-                                      _isEraserMode = !_isEraserMode;
-                                      _isLassoMode = false;
-                                      _isA4CalibMode = false;
-                                    }),
-                                  ),
-                                  Container(width: 1, height: 16, color: const Color(0xFFE2E8F0)),
-                                  IconButton(
-                                    icon: const Icon(Icons.calculate_outlined, size: 20, color: Color(0xFF2563EB)),
-                                    tooltip: 'Результаты испытаний',
-                                    onPressed: _polygons.isNotEmpty ? _openStrengthCalculator : null,
-                                  ),
-                                ],
-                              ),
-                            ),
                           ),
                         ),
                       ),

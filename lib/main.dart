@@ -123,6 +123,80 @@ class MainMenuScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+    final bool compact = MediaQuery.sizeOf(context).width < 600;
+
+    final List<Widget> modules = [
+      _ModuleCard(
+        title: 'Планиметрия и нагрузка (ГОСТ)',
+        subtitle: 'Съёмка на А4, оконтуривание керна, площади и σр / Rc',
+        icon: Icons.camera_alt_outlined,
+        accent: const Color(0xFF2563EB),
+        tint: const Color(0xFFEFF6FF),
+        badge: 'Основной',
+        highlighted: true,
+        onTap: () => _showImageSourceDialog(context),
+      ),
+      _ModuleCard(
+        title: 'Геометрия сечения керна',
+        subtitle: 'Площадь и длина окружности по диаметру d или радиусу r (мм/см/м)',
+        icon: Icons.circle_outlined,
+        accent: const Color(0xFFF97316),
+        tint: const Color(0xFFFFF7ED),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const CircleCalculatorScreen()),
+          );
+        },
+      ),
+      _ModuleCard(
+        title: 'Деформации (E, E₀, ν, μ)',
+        subtitle: 'Пошаговый расчёт по щебню: инденторы ГОСТ 24941, Протодьяконов, график',
+        icon: Icons.analytics_outlined,
+        accent: const Color(0xFF059669),
+        tint: const Color(0xFFECFDF5),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const DeformationModuleScreen()),
+          );
+        },
+      ),
+      _ModuleCard(
+        title: 'Копер Протодьяконова (ГОСТ 21153.1)',
+        subtitle: 'Расчёт крепости f и Rc по щебню, памятка по массе навесок и ударам',
+        icon: Icons.hardware_outlined,
+        accent: const Color(0xFFF97316),
+        tint: const Color(0xFFFFF7ED),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const ProtodyakonovModuleScreen()),
+          );
+        },
+      ),
+      _ModuleCard(
+        title: 'Проработка партии',
+        subtitle: 'Пробы и число образцов, маршрут по испытаниям, сводная таблица и пакет для ПК',
+        icon: Icons.account_tree_outlined,
+        accent: const Color(0xFF059669),
+        tint: const Color(0xFFECFDF5),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const BatchRoutingModuleScreen()),
+          );
+        },
+      ),
+      const _ModuleCard(
+        title: 'Точечная нагрузка (Франклин / Is)',
+        subtitle: 'Модуль в разработке для следующих обновлений',
+        icon: Icons.science_outlined,
+        accent: Color(0xFF94A3B8),
+        tint: Color(0xFFE2E8F0),
+      ),
+    ];
+
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
@@ -154,275 +228,241 @@ class MainMenuScreen extends StatelessWidget {
       ),
       body: LayoutBuilder(
         builder: (context, constraints) {
-          final wide = constraints.maxWidth >= 900;
-          final contentWidth = wide ? 1100.0 : 700.0;
-          final horizontal = wide ? 24.0 : 16.0;
+          final double sidePadding = constraints.maxWidth >= 900 ? 28 : 16;
+          final double maxWidth = constraints.maxWidth >= 900 ? 1160 : 720;
           return Align(
             alignment: Alignment.topCenter,
             child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: contentWidth),
+              constraints: BoxConstraints(maxWidth: maxWidth),
               child: ListView(
-                padding: EdgeInsets.symmetric(horizontal: horizontal, vertical: 20),
+                padding: EdgeInsets.fromLTRB(sidePadding, 18, sidePadding, 28),
                 children: [
-
-          // Шапка с теплым логотипом
-          const Center(child: OrangeCrystalLogo(size: 90)),
-          const SizedBox(height: 24),
-          const Text(
-            'ИНСТРУМЕНТЫ ЛАБОРАТОРИИ',
-            style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 1.2),
-          ),
-          const SizedBox(height: 12),
-
-          // Карточка 1: Планиметрия и расчет нагрузок ГОСТ 24941-81
-          Builder(
-            builder: (context) {
-              final cards = <Widget>[
-                    Card(
-                      color: Colors.white,
-                      elevation: 1.5,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: () => _showImageSourceDialog(context),
-                        child: const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Row(
-                            children: [
-                              CircleAvatar(
-                                radius: 22,
-                                backgroundColor: Color(0xFFEFF6FF),
-                                child: Icon(Icons.camera_alt, color: Color(0xFF2563EB), size: 22),
-                              ),
-                              SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('Планиметрия и нагрузка (ГОСТ)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF0F172A))),
-                                    SizedBox(height: 3),
-                                    Text('Съемка на А4, оконтуривание керна, расчет площадей и σр / Rc', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-                                  ],
-                                ),
-                              ),
-                              Icon(Icons.chevron_right, color: Color(0xFF94A3B8)),
-                            ],
-                          ),
+                  _HomeHero(compact: compact),
+                  const SizedBox(height: 22),
+                  const Row(
+                    children: [
+                      Expanded(child: Divider(color: Color(0xFFE2E8F0), height: 1)),
+                      Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 12),
+                        child: Text(
+                          'ИНСТРУМЕНТЫ ЛАБОРАТОРИИ',
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 1.4),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Карточка 2: Калькулятор круга / калибра керна
-                    Card(
-                      color: Colors.white,
-                      elevation: 1.5,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (_) => const CircleCalculatorScreen()),
-                          );
-                        },
-                        child: const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Row(
-                            children: [
-                              CircleAvatar(
-                                radius: 22,
-                                backgroundColor: Color(0xFFFFF7ED),
-                                child: Icon(Icons.circle_outlined, color: Color(0xFFF97316), size: 22),
-                              ),
-                              SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('Геометрия сечения керна', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF0F172A))),
-                                    SizedBox(height: 3),
-                                    Text('Площадь и длина окружности по диаметру d или радиусу r (мм/см/м)', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-                                  ],
-                                ),
-                              ),
-                              Icon(Icons.chevron_right, color: Color(0xFF94A3B8)),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Карточка 3: Деформационные характеристики (Инденторы / Протодьяконов / Пористость)
-                    Card(
-                      color: Colors.white,
-                      elevation: 1.5,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (_) => const DeformationModuleScreen()),
-                          );
-                        },
-                        child: const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Row(
-                            children: [
-                              CircleAvatar(
-                                radius: 22,
-                                backgroundColor: Color(0xFFECFDF5),
-                                child: Icon(Icons.analytics_outlined, color: Color(0xFF059669), size: 22),
-                              ),
-                              SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('Деформации (E, E₀, ν, μ)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF0F172A))),
-                                    SizedBox(height: 3),
-                                    Text('Пошаговый расчет по щебню: инденторы ГОСТ 24941, Протодьяконов, график', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-                                  ],
-                                ),
-                              ),
-                              Icon(Icons.chevron_right, color: Color(0xFF94A3B8)),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Карточка 4: Метод толчения по М. М. Протодьяконову (ГОСТ 21153.1-75)
-                    Card(
-                      color: Colors.white,
-                      elevation: 1.5,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (_) => const ProtodyakonovModuleScreen()),
-                          );
-                        },
-                        child: const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Row(
-                            children: [
-                              CircleAvatar(
-                                radius: 22,
-                                backgroundColor: Color(0xFFFFF7ED),
-                                child: Icon(Icons.hardware, color: Color(0xFFF97316), size: 22),
-                              ),
-                              SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('Копер Протодьяконова (ГОСТ 21153.1)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF0F172A))),
-                                    SizedBox(height: 3),
-                                    Text('Расчет крепости f и Rc по щебню, памятка по массе навесок и ударам', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-                                  ],
-                                ),
-                              ),
-                              Icon(Icons.chevron_right, color: Color(0xFF94A3B8)),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Карточка 6: Проработка партии (маршрутизация проб и сводная таблица)
-                    Card(
-                      color: Colors.white,
-                      elevation: 1.5,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (_) => const BatchRoutingModuleScreen()),
-                          );
-                        },
-                        child: const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Row(
-                            children: [
-                              CircleAvatar(
-                                radius: 22,
-                                backgroundColor: Color(0xFFECFDF5),
-                                child: Icon(Icons.account_tree_outlined, color: Color(0xFF059669), size: 22),
-                              ),
-                              SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('Проработка партии', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF0F172A))),
-                                    SizedBox(height: 3),
-                                    Text('Пробы и число образцов, маршрут по испытаниям, сводная таблица и пакет для ПК', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-                                  ],
-                                ),
-                              ),
-                              Icon(Icons.chevron_right, color: Color(0xFF94A3B8)),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Карточка 7: Задел на будущее
-                    Card(
-                      color: const Color(0xFFF1F5F9),
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                      child: const Padding(
-                        padding: EdgeInsets.all(16),
-                        child: Row(
-                          children: [
-                            CircleAvatar(
-                              radius: 22,
-                              backgroundColor: Color(0xFFE2E8F0),
-                              child: Icon(Icons.science_outlined, color: Color(0xFF94A3B8), size: 22),
-                            ),
-                            SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('Точечная нагрузка (Франклин / Is)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF64748B))),
-                                  SizedBox(height: 3),
-                                  Text('Модуль в разработке для следующих обновлений', style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-              ];
-              if (!wide) return Column(children: [for (final c in cards) c]);
-              final cardWidth = (contentWidth - (horizontal * 2) - 12) / 2;
-              return Wrap(
-                spacing: 12,
-                runSpacing: 0,
-                children: [
-                  for (final c in cards)
-                    SizedBox(width: cardWidth.clamp(420.0, 620.0), child: c),
+                      Expanded(child: Divider(color: Color(0xFFE2E8F0), height: 1)),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  LayoutBuilder(
+                    builder: (context, grid) {
+                      const double gap = 14.0;
+                      final int columns = grid.maxWidth >= 1080 ? 3 : (grid.maxWidth >= 720 ? 2 : 1);
+                      final double cardWidth = (grid.maxWidth - gap * (columns - 1)) / columns;
+                      return Wrap(
+                        spacing: gap,
+                        runSpacing: gap,
+                        alignment: WrapAlignment.center,
+                        children: [
+                          for (final card in modules)
+                            SizedBox(width: cardWidth, child: card),
+                        ],
+                      );
+                    },
+                  ),
                 ],
-              );
-            },
-          ),        ],
-      ),
+              ),
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _HomeHero extends StatelessWidget {
+  final bool compact;
+  const _HomeHero({required this.compact});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.symmetric(horizontal: compact ? 18 : 28, vertical: compact ? 20 : 26),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFEFF6FF), Color(0xFFFFFFFF)],
+        ),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 18, offset: Offset(0, 6))],
+      ),
+      child: Column(
+        children: [
+          OrangeCrystalLogo(size: compact ? 72 : 84),
+          const SizedBox(height: 10),
+          Text(
+            'Геотехническая лаборатория',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontWeight: FontWeight.w800, fontSize: compact ? 16 : 19, color: const Color(0xFF0F172A)),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Планиметрия керна, прочность, деформации и паспортизация партий в одном приложении.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12, height: 1.35, color: Color(0xFF64748B)),
+          ),
+          const SizedBox(height: 14),
+          const Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _HeroChip(icon: Icons.devices_outlined, label: 'ПК и смартфон'),
+              _HeroChip(icon: Icons.verified_outlined, label: 'ГОСТ 24941 · 21153'),
+              _HeroChip(icon: Icons.inventory_2_outlined, label: 'Партии и архив'),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HeroChip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  const _HeroChip({required this.icon, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: const Color(0xFF2563EB)),
+          const SizedBox(width: 5),
+          Text(label, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Color(0xFF475569))),
+        ],
+      ),
+    );
+  }
+}
+
+class _ModuleCard extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final Color accent;
+  final Color tint;
+  final VoidCallback? onTap;
+  final String? badge;
+  final bool highlighted;
+
+  const _ModuleCard({
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.accent,
+    required this.tint,
+    this.onTap,
+    this.badge,
+    this.highlighted = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final bool enabled = onTap != null;
+    final Color effectiveAccent = enabled ? accent : const Color(0xFF94A3B8);
+    final Color effectiveTint = enabled ? tint : const Color(0xFFE2E8F0);
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 104),
+      child: Card(
+        margin: EdgeInsets.zero,
+        color: enabled ? Colors.white : const Color(0xFFF1F5F9),
+        elevation: enabled ? 1.2 : 0,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: highlighted
+              ? BorderSide(color: effectiveAccent.withOpacity(0.35), width: 1.4)
+              : BorderSide.none,
+        ),
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Container(
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(color: effectiveTint, borderRadius: BorderRadius.circular(13)),
+                  child: Icon(icon, color: effectiveAccent, size: 23),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          Text(
+                            title,
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
+                              height: 1.2,
+                              color: enabled ? const Color(0xFF0F172A) : const Color(0xFF64748B),
+                            ),
+                          ),
+                          if (badge != null)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: effectiveAccent.withOpacity(0.12),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                badge!,
+                                style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: effectiveAccent),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        subtitle,
+                        style: TextStyle(
+                          fontSize: 11,
+                          height: 1.3,
+                          color: enabled ? const Color(0xFF64748B) : const Color(0xFF94A3B8),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (enabled) ...[
+                  const SizedBox(width: 6),
+                  const Icon(Icons.chevron_right, color: Color(0xFF94A3B8)),
+                ],
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
