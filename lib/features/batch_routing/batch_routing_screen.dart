@@ -605,10 +605,10 @@ class BatchRoutingStorage {
     if (selected.contains(BatchExportSection.ultrasonic)) headers.addAll(['Vp, м/с']);
     if (selected.contains(BatchExportSection.protodyakonov)) headers.addAll(['Протодьяконов l/n, мм/уд.']);
     if (selected.contains(BatchExportSection.shearCompression)) {
-      headers.addAll(['Срез: угол, град', 'Срез: нагрузка, кН', 'ГОСТ 21153.5-88']);
+      headers.addAll(['Срез: угол, град (ГОСТ 21153.5-88)', 'Срез: нагрузка, кН (ГОСТ 21153.5-88)']);
     }
     if (selected.contains(BatchExportSection.triaxialCompression)) {
-      headers.addAll(['Трёхосное: боковая нагрузка, кН', 'Трёхосное: вертикальная нагрузка, кН', 'ГОСТ 21153.3-85']);
+      headers.addAll(['Трёхосное: боковая нагрузка, кН (ГОСТ 21153.3-85)', 'Трёхосное: вертикальная нагрузка, кН (ГОСТ 21153.3-85)']);
     }
     headers.addAll(['Исполнитель', 'Дата и время выполнения образца']);
     sb.write('${headers.join(';')}\r\n');
@@ -641,10 +641,10 @@ class BatchRoutingStorage {
           if (selected.contains(BatchExportSection.ultrasonic)) row.addAll([_fmtNum(s.vpMs, 0)]);
           if (selected.contains(BatchExportSection.protodyakonov)) row.addAll([_fmtNum(s.protoHeightPerDropMm, 2)]);
           if (selected.contains(BatchExportSection.shearCompression)) {
-            row.addAll([_fmtNum(s.shearAngleDeg, 1), _fmtNum(s.shearLoadKn, 2), 'ГОСТ 21153.5-88']);
+            row.addAll([_fmtNum(s.shearAngleDeg, 1), _fmtNum(s.shearLoadKn, 2)]);
           }
           if (selected.contains(BatchExportSection.triaxialCompression)) {
-            row.addAll([_fmtNum(s.triaxialLateralLoadKn, 2), _fmtNum(s.triaxialVerticalLoadKn, 2), 'ГОСТ 21153.3-85']);
+            row.addAll([_fmtNum(s.triaxialLateralLoadKn, 2), _fmtNum(s.triaxialVerticalLoadKn, 2)]);
           }
           row.addAll([operatorName.replaceAll(';', ','), s.recordedAt]);
           sb.write('${row.join(';')}\r\n');
@@ -671,7 +671,17 @@ class BatchRoutingStorage {
     }
   }
 
-  static Future<File?> _writeExportFile(String filename, List<int> bytes, {String? dialogTitle}) async {
+  static String _safeExportFolder(String value) {
+    final cleaned = value.trim().replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').replaceAll(RegExp(r'\s+'), '_');
+    return cleaned.isEmpty ? 'Партия' : cleaned;
+  }
+
+  static Future<File?> _writeExportFile(String filename, List<int> bytes, {String? dialogTitle, String? subFolder}) async {
+    Directory layout(Directory base) {
+      if (subFolder == null || subFolder.trim().isEmpty) return base;
+      return Directory('${base.path}/Партии/${_safeExportFolder(subFolder)}');
+    }
+
     try {
       if (_isDesktopPlatform) {
         final ext = filename.contains('.') ? filename.split('.').last : null;
@@ -694,8 +704,9 @@ class BatchRoutingStorage {
       ];
       for (final dir in candidates) {
         try {
-          if (!await dir.exists()) await dir.create(recursive: true);
-          final file = File('${dir.path}/$filename');
+          final target = layout(dir);
+          if (!await target.exists()) await target.create(recursive: true);
+          final file = File('${target.path}/$filename');
           await file.writeAsBytes(bytes, flush: true);
           return file;
         } catch (_) {
@@ -704,20 +715,45 @@ class BatchRoutingStorage {
       }
 
       final fallback = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
-      final rockDir = Directory('${fallback.path}/RockArea');
-      if (!await rockDir.exists()) await rockDir.create(recursive: true);
-      final file = File('${rockDir.path}/$filename');
+      final target = layout(Directory('${fallback.path}/RockArea'));
+      if (!await target.exists()) await target.create(recursive: true);
+      final file = File('${target.path}/$filename');
       await file.writeAsBytes(bytes, flush: true);
       return file;
     } catch (_) {
       if (_isDesktopPlatform) return null;
       final dir = await getApplicationDocumentsDirectory();
-      final rockDir = Directory('${dir.path}/RockArea');
-      if (!await rockDir.exists()) await rockDir.create(recursive: true);
-      final file = File('${rockDir.path}/$filename');
+      final target = layout(Directory('${dir.path}/RockArea'));
+      if (!await target.exists()) await target.create(recursive: true);
+      final file = File('${target.path}/$filename');
       await file.writeAsBytes(bytes, flush: true);
       return file;
     }
+  }
+
+  static Future<List<XFile>> collectProjectPhotoFiles(BatchRoutingProject project) async {
+    final out = <XFile>[];
+    for (final probe in project.probes) {
+      final pp = probe.photoPath;
+      if (pp != null && pp.isNotEmpty) {
+        try {
+          if (await File(pp).exists()) out.add(XFile(pp));
+        } catch (_) {
+          // ignore unreadable photo
+        }
+      }
+      for (final s in probe.samples) {
+        final sp = s.photoPath;
+        if (sp != null && sp.isNotEmpty) {
+          try {
+            if (await File(sp).exists()) out.add(XFile(sp));
+          } catch (_) {
+            // ignore unreadable photo
+          }
+        }
+      }
+    }
+    return out;
   }
 
   static Future<void> exportProjectsCsv({
@@ -738,7 +774,8 @@ class BatchRoutingStorage {
     final baseName = projects.length == 1
         ? '${filePrefix ?? 'Сводка_партии'}_${projects.first.displayBatchName.replaceAll(RegExp(r'[^\w\d\u0400-\u04FF-]'), '_')}'
         : '${filePrefix ?? 'Сводка_партий'}_${projects.length}_${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
-        final file = await _writeExportFile('$baseName.csv', bytes, dialogTitle: 'Сохранить CSV');
+        final file = await _writeExportFile('$baseName.csv', bytes, dialogTitle: 'Сохранить CSV',
+            subFolder: projects.length == 1 ? projects.first.displayBatchName : null);
     if (file == null) return;
     if (context.mounted) {
       final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
@@ -749,7 +786,17 @@ class BatchRoutingStorage {
           action: SnackBarAction(
             label: isDesktop ? 'Открыть папку' : 'Поделиться',
             textColor: Colors.white,
-            onPressed: () => isDesktop ? _openExportLocation(file.path) : Share.shareXFiles([XFile(file.path)]),
+            onPressed: () async {
+              if (isDesktop) {
+                await _openExportLocation(file.path);
+                return;
+              }
+              final photos = projects.length == 1 ? await collectProjectPhotoFiles(projects.first) : <XFile>[];
+              final shareText = projects.length == 1
+                  ? 'Партия RockArea: ${projects.first.displayBatchName}'
+                  : 'Партии RockArea: ${projects.length}';
+              await Share.shareXFiles([XFile(file.path), ...photos], text: shareText);
+            },
           ),
         ),
       );
@@ -780,7 +827,8 @@ class BatchRoutingStorage {
     final baseName = projects.length == 1
         ? 'Партия_ПК_${projects.first.displayBatchName.replaceAll(RegExp(r'[^\w\dА-Яа-я]'), '_')}'
         : 'Партии_ПК_${projects.length}_шт_${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
-        final file = await _writeExportFile('$baseName.json', bytes, dialogTitle: 'Сохранить JSON');
+        final file = await _writeExportFile('$baseName.json', bytes, dialogTitle: 'Сохранить JSON',
+            subFolder: projects.length == 1 ? projects.first.displayBatchName : null);
     if (file == null) return;
 
     if (context.mounted) {
@@ -792,7 +840,17 @@ class BatchRoutingStorage {
           action: SnackBarAction(
             label: isDesktop ? 'Открыть папку' : 'Поделиться',
             textColor: Colors.white,
-            onPressed: () => isDesktop ? _openExportLocation(file.path) : Share.shareXFiles([XFile(file.path)]),
+            onPressed: () async {
+              if (isDesktop) {
+                await _openExportLocation(file.path);
+                return;
+              }
+              final photos = projects.length == 1 ? await collectProjectPhotoFiles(projects.first) : <XFile>[];
+              final shareText = projects.length == 1
+                  ? 'Партия RockArea: ${projects.first.displayBatchName}'
+                  : 'Партии RockArea: ${projects.length}';
+              await Share.shareXFiles([XFile(file.path), ...photos], text: shareText);
+            },
           ),
         ),
       );
@@ -1280,7 +1338,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
         case PressTestKind.compression: return 'Сжатие Rc';
         case PressTestKind.tension: return 'Растяжение Rt';
         case PressTestKind.brazilian: return 'Бразильский';
-        case PressTestKind.spheres: return 'Шарики';
+        case PressTestKind.spheres: return 'Сфер. инд.';
       }
     }
     String prefixForSelection() {
@@ -1317,8 +1375,10 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                       if (allSections) {
                         sections..clear()..addAll(BatchExportSection.values);
                         pressKinds..clear()..addAll(PressTestKind.values);
+                      } else {
+                        sections.clear();
+                        pressKinds.clear();
                       }
-                      // если сняли "общую" — оставляем текущий выбор, чтобы можно было просто убрать лишнее
                     });
                   },
                 ),
@@ -1436,7 +1496,8 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                   title: const Text('Выберите лист Excel', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                   content: DropdownButtonFormField<String>(
                     value: selectedSheet,
-                    items: sheets.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+                    isExpanded: true,
+                    items: sheets.map((s) => DropdownMenuItem(value: s, child: Text(s, overflow: TextOverflow.ellipsis))).toList(),
                     onChanged: (v) => setLocal(() => selectedSheet = v ?? selectedSheet),
                     decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
                   ),
@@ -1664,7 +1725,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
           content: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: 860, maxHeight: MediaQuery.of(ctx).size.height * 0.82),
             child: SizedBox(
-              width: (MediaQuery.of(ctx).size.width - 64).clamp(320.0, 860.0),
+              width: double.infinity,
               child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -1776,9 +1837,12 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
                     width: double.infinity,
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(8), border: Border.all(color: const Color(0xFFE2E8F0))),
-                    child: Text(
-                      rows.take(5).map((r) => r.join(' | ')).join('\n').trim().isEmpty ? 'Нет строк для предпросмотра' : rows.take(5).map((r) => r.join(' | ')).join('\n'),
-                      style: const TextStyle(fontSize: 11, color: Color(0xFF475569), fontFamily: 'monospace'),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Text(
+                        rows.take(5).map((r) => r.join(' | ')).join('\n').trim().isEmpty ? 'Нет строк для предпросмотра' : rows.take(5).map((r) => r.join(' | ')).join('\n'),
+                        style: const TextStyle(fontSize: 11, color: Color(0xFF475569), fontFamily: 'monospace'),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -2693,7 +2757,28 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
       await BatchRoutingStorage._openExportLocation(files.first.path);
       return;
     }
-    await Share.shareXFiles(files, text: 'Фото RockArea: ${_project.displayBatchName}');
+    final operatorName = await DeviceOperatorService.getOperatorName();
+    final batchFolder = _project.displayBatchName;
+    final safeName = BatchRoutingStorage._safeExportFolder(batchFolder);
+    final csvStr = BatchRoutingStorage._buildCsvForProjects([_project], operatorName);
+    final csvBytes = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(csvStr)];
+    final summaryCsv = await BatchRoutingStorage._writeExportFile(
+      'Сводка_$safeName.csv',
+      csvBytes,
+      dialogTitle: 'Сохранить сводку',
+      subFolder: batchFolder,
+    );
+    if (summaryCsv != null) files.add(XFile(summaryCsv.path));
+    final jsonStr = const JsonEncoder.withIndent('  ').convert({'deviceOperator': operatorName, 'project': _project.toJson()});
+    final summaryJson = await BatchRoutingStorage._writeExportFile(
+      'Партия_$safeName.json',
+      utf8.encode(jsonStr),
+      dialogTitle: 'Сохранить партию',
+      subFolder: batchFolder,
+    );
+    if (summaryJson != null) files.add(XFile(summaryJson.path));
+    if (!mounted) return;
+    await Share.shareXFiles(files, text: 'Партия RockArea: ${_project.displayBatchName} (фото + сводка)');
   }
 
   Future<void> _pickPhotoAreasForProbe(ProbeGroup probe) async {
@@ -3931,7 +4016,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
         case PressTestKind.compression: return 'Сжатие Rc';
         case PressTestKind.tension: return 'Растяжение Rt';
         case PressTestKind.brazilian: return 'Бразильский';
-        case PressTestKind.spheres: return 'Шарики';
+        case PressTestKind.spheres: return 'Сфер. инд.';
       }
     }
     String prefixForSelection() {
@@ -3974,8 +4059,10 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                       if (allSections) {
                         sections..clear()..addAll(BatchExportSection.values);
                         pressKinds..clear()..addAll(PressTestKind.values);
+                      } else {
+                        sections.clear();
+                        pressKinds.clear();
                       }
-                      // если сняли "общую" — оставляем текущий выбор, чтобы можно было просто убрать лишнее
                     });
                   },
                 ),
