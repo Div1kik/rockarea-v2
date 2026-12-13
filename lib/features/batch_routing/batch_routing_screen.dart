@@ -2444,13 +2444,19 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
   }
 
   Future<String?> _captureAndStorePhoto(String code) async {
-    final picker = ImagePicker();
     final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
-    final ImageSource? source;
+    String? pickedPath;
     if (isDesktop) {
-      source = ImageSource.gallery;
+      final picked = await FilePicker.platform.pickFiles(
+        type: FileType.image,
+        allowMultiple: false,
+        dialogTitle: 'Выберите фото образца',
+      );
+      if (picked == null || picked.files.isEmpty) return null;
+      pickedPath = picked.files.single.path;
     } else {
-      source = await showModalBottomSheet<ImageSource>(
+      final picker = ImagePicker();
+      final source = await showModalBottomSheet<ImageSource>(
         context: context,
         backgroundColor: Colors.white,
         shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
@@ -2478,14 +2484,16 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
           ),
         ),
       );
+      if (source == null || !mounted) return null;
+      final XFile? file = await picker.pickImage(source: source, maxWidth: 2400, maxHeight: 2400, imageQuality: 95);
+      if (file == null || !mounted) return null;
+      pickedPath = file.path;
     }
-    if (source == null || !mounted) return null;
-    final XFile? file = await picker.pickImage(source: source, maxWidth: 2400, maxHeight: 2400, imageQuality: 95);
-    if (file == null || !mounted) return null;
+    if (pickedPath == null || !mounted) return null;
     final dir = await _ensurePhotosDir();
-    final ext = file.path.toLowerCase().endsWith('.png') ? '.png' : '.jpg';
+    final ext = pickedPath.toLowerCase().endsWith('.png') ? '.png' : '.jpg';
     final target = File('${dir.path}${(kIsWeb ? '/' : Platform.pathSeparator)}${_safePhotoToken(code)}$ext');
-    final saved = await File(file.path).copy(target.path);
+    final saved = await File(pickedPath).copy(target.path);
     return saved.path;
   }
 
