@@ -1054,7 +1054,7 @@ class BatchRoutingStorage {
     };
   }
 
-  static List<BatchRoutingProject> parseCsvContent(String raw, {String fallbackTitle = 'Импорт CSV', Map<String, int>? columnMapping, bool? hasHeaderOverride}) {
+  static List<BatchRoutingProject> parseCsvContent(String raw, {String fallbackTitle = 'Импорт CSV', Map<String, int>? columnMapping, bool? hasHeaderOverride, DelimitedImportReport? report}) {
     final normalized = raw.replaceFirst('\uFEFF', '').replaceAll('\r\n', '\n').replaceAll('\r', '\n');
     final lines = normalized.split('\n').where((l) => l.trim().isNotEmpty).toList();
     if (lines.isEmpty) return [];
@@ -1063,7 +1063,7 @@ class BatchRoutingStorage {
     final headerCells = parseDelimitedLine(lines.first, sep);
     final headers = headerCells.map((h) => h.trim().toLowerCase()).toList();
     final hasHeader = hasHeaderOverride ?? _looksLikeHeader(headers);
-    final dataLines = hasHeader ? lines.skip(1) : lines;
+    final dataLines = (hasHeader ? lines.skip(1) : lines).toList();
 
     final mapping = <String, int>{..._autoDetectCsvMapping(headers, hasHeader), if (columnMapping != null) ...columnMapping};
 
@@ -1088,15 +1088,35 @@ class BatchRoutingStorage {
     final iTriaxialLateral = mapping['triaxialLateral'] ?? -1;
     final iTriaxialVertical = mapping['triaxialVertical'] ?? -1;
     final iTime = mapping['time'] ?? -1;
+    if (report != null && hasHeader) {
+      final used = mapping.values.where((v) => v >= 0).toSet();
+      for (var hi = 0; hi < headers.length; hi++) {
+        final rawHeader = hi < headerCells.length ? headerCells[hi].trim() : '';
+        if (rawHeader.isNotEmpty && !used.contains(hi)) {
+          report.ignoredColumns.add('${hi + 1}. $rawHeader');
+        }
+      }
+    }
+
     String cell(List<String> cols, int idx) => (idx >= 0 && idx < cols.length) ? cols[idx].trim() : '';
 
     final Map<String, BatchRoutingProject> projectsMap = {};
     final stamp = DateTime.now().microsecondsSinceEpoch;
     int pCounter = 0;
 
-    for (final line in dataLines) {
+    for (var lineIdx = 0; lineIdx < dataLines.length; lineIdx++) {
+      final line = dataLines[lineIdx];
+      final lineNo = hasHeader ? lineIdx + 2 : lineIdx + 1;
       if (line.toLowerCase().startsWith('сводная таблица')) continue;
       final cols = parseDelimitedLine(line, sep);
+      final anyMappedValue = [iBatch, iLitho, iProbe, iSample, iCond, iMassBefore, iMassAfter, iDiam, iHeight, iMassSample, iMassWater, iSplitArea, iPressKind, iLoad, iVp, iProtoLn, iShearAngle, iShearLoad, iTriaxialLateral, iTriaxialVertical, iTime].any(
+        (idx) => idx >= 0 && idx < cols.length && cols[idx].trim().isNotEmpty,
+      );
+      if (!anyMappedValue) {
+        report?.skipped.add('строка $lineNo: нет данных в сопоставленных столбцах');
+        continue;
+      }
+      report?.totalRows += 1;
       final batchNameRaw = cell(cols, iBatch);
       final batchKey = batchNameRaw.isNotEmpty ? batchNameRaw : fallbackTitle;
 
@@ -1192,10 +1212,18 @@ class BatchRoutingStorage {
       );
       probe.samples.add(sample);
       probe.plannedCount = probe.samples.length;
+      report?.importedSamples += 1;
     }
 
     return projectsMap.values.toList();
   }
+}
+
+class DelimitedImportReport {
+  int totalRows = 0;
+  int importedSamples = 0;
+  final List<String> skipped = <String>[];
+  final List<String> ignoredColumns = <String>[];
 }
 
 class BatchRoutingModuleScreen extends StatefulWidget {
@@ -1381,6 +1409,7 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
       final baseName = picked.files.first.name.replaceAll(RegExp(r'\.(json|csv|tsv|txt|xlsx)$', caseSensitive: false), '');
 
       List<BatchRoutingProject> imported = [];
+      final importReport = DelimitedImportReport();
       String? importMode;
       String? targetProjectId;
       if (ext == 'json') {
@@ -1433,12 +1462,17 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
           fallbackTitle: (prepared['title'] as String?)?.trim().isNotEmpty == true ? (prepared['title'] as String).trim() : baseName,
           columnMapping: (prepared['mapping'] as Map<String, int>),
           hasHeaderOverride: prepared['hasHeader'] as bool?,
+          report: importReport,
         );
         importMode = prepared['mode'] as String?;
         targetProjectId = prepared['targetProjectId'] as String?;
       }
 
       // Общий режим: добавить в существующую партию (для JSON/CSV/XLSX/TSV)
+      if (mounted && (importReport.totalRows > 0 || importReport.skipped.isNotEmpty || importReport.ignoredColumns.isNotEmpty)) {
+        await _showImportReportDialog(importReport);
+      }
+
       if (importMode == 'existing' && targetProjectId != null && targetProjectId.isNotEmpty) {
         final existing = await BatchRoutingStorage.getProjects();
         BatchRoutingProject? target;
@@ -1500,6 +1534,73 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
         );
       }
     }
+  }
+
+  Future<void> _showImportReportDialog(DelimitedImportReport report) async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: const Row(
+          children: [
+            Icon(Icons.fact_check_outlined, color: Color(0xFF2563EB)),
+            SizedBox(width: 8),
+            Text('Отчёт об импорте', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _importReportLine('Строк с данными', '${report.totalRows}'),
+                _importReportLine('Создано образцов', '${report.importedSamples}'),
+                _importReportLine('Пропущено строк', '${report.skipped.length}'),
+                if (report.skipped.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  const Text('Пропущенные строки:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  const SizedBox(height: 4),
+                  ...report.skipped.take(10).map(
+                    (row) => Text('• $row', style: const TextStyle(fontSize: 12, color: Color(0xFFB91C1C))),
+                  ),
+                  if (report.skipped.length > 10)
+                    Text('… и ещё ${report.skipped.length - 10}', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                ],
+                if (report.ignoredColumns.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  const Text('Столбцы без сопоставления:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  const SizedBox(height: 4),
+                  ...report.ignoredColumns.take(10).map(
+                    (col) => Text('• $col', style: const TextStyle(fontSize: 12, color: Color(0xFFB45309))),
+                  ),
+                  if (report.ignoredColumns.length > 10)
+                    Text('… и ещё ${report.ignoredColumns.length - 10}', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Понятно')),
+        ],
+      ),
+    );
+  }
+
+  Widget _importReportLine(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          Expanded(child: Text(label, style: const TextStyle(fontSize: 13, color: Color(0xFF475569)))),
+          Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+        ],
+      ),
+    );
   }
 
   Future<Map<String, dynamic>?> _showDelimitedImportDialog({
