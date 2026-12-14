@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
@@ -42,6 +43,25 @@ class RockAreaApp extends StatelessWidget {
           ),
         ),
       ),
+      builder: (context, child) {
+        return Shortcuts(
+          shortcuts: const <ShortcutActivator, Intent>{
+            SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
+          },
+          child: Actions(
+            actions: <Type, Action<Intent>>{
+              DismissIntent: CallbackAction<DismissIntent>(onInvoke: (_) {
+                final nav = Navigator.maybeOf(context);
+                if (nav != null && nav.canPop()) {
+                  nav.maybePop();
+                }
+                return null;
+              }),
+            },
+            child: child ?? const SizedBox.shrink(),
+          ),
+        );
+      },
       home: const MainMenuScreen(),
     );
   }
@@ -132,8 +152,6 @@ class MainMenuScreen extends StatelessWidget {
         icon: Icons.camera_alt_outlined,
         accent: const Color(0xFF2563EB),
         tint: const Color(0xFFEFF6FF),
-        badge: 'Основной',
-        highlighted: true,
         onTap: () => _showImageSourceDialog(context),
       ),
       _ModuleCard(
@@ -363,8 +381,6 @@ class _ModuleCard extends StatelessWidget {
   final Color accent;
   final Color tint;
   final VoidCallback? onTap;
-  final String? badge;
-  final bool highlighted;
 
   const _ModuleCard({
     required this.title,
@@ -373,8 +389,6 @@ class _ModuleCard extends StatelessWidget {
     required this.accent,
     required this.tint,
     this.onTap,
-    this.badge,
-    this.highlighted = false,
   });
 
   @override
@@ -392,9 +406,6 @@ class _ModuleCard extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
-          side: highlighted
-              ? BorderSide(color: effectiveAccent.withOpacity(0.35), width: 1.4)
-              : BorderSide.none,
         ),
         child: InkWell(
           onTap: onTap,
@@ -429,18 +440,7 @@ class _ModuleCard extends StatelessWidget {
                               color: enabled ? const Color(0xFF0F172A) : const Color(0xFF64748B),
                             ),
                           ),
-                          if (badge != null)
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: effectiveAccent.withOpacity(0.12),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                badge!,
-                                style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: effectiveAccent),
-                              ),
-                            ),
+
                         ],
                       ),
                       const SizedBox(height: 4),

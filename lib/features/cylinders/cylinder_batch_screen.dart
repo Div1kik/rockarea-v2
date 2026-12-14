@@ -368,10 +368,10 @@ class CylinderBatchStorage {
   }) async {
     final sb = StringBuffer();
     final testName = record.strengthTestType == 0
-        ? 'ОДНООСНОЕ СЖАТИЕ (ГОСТ 21153.2-84)'
-        : 'ОДНООСНОЕ РАСТЯЖЕНИЕ / РАСКАЛЫВАНИЕ (ГОСТ 21153.3-85)';
+        ? 'Одноосное сжатие (ГОСТ 21153.2-84)'
+        : 'Одноосное растяжение / непрямой разрыв (ГОСТ 21153.3-85)';
 
-    sb.write('ЖУРНАЛ ИСПЫТАНИЙ ОБРАЗЦОВ — $testName\r\n');
+    sb.write('Журнал испытаний образцов — $testName\r\n');
     sb.write('Партия;${record.batchTitle.isNotEmpty ? record.batchTitle : record.id};Дата;${record.date}\r\n');
     sb.write('Скважина;${record.borehole};Интервал;${record.interval};Порода;${record.lithotype.name}\r\n');
     sb.write('\r\n');
@@ -380,19 +380,19 @@ class CylinderBatchStorage {
       'Шифр;'
       'd, мм;'
       'h, мм;'
-      'Площадь A, см2;'
-      'Объем V, см3;'
-      'm нач, г;'
-      'm кон, г;'
+      'Площадь A, мм2;'
+      'Объём V, см3;'
+      'm исх, г;'
+      'm сух, г;'
       'Влажность W, %;'
       'Плотность rho, г/см3;'
-      'Плотн. сух. rho_d, г/см3;'
+      'Сух. пл. rho_d, г/см3;'
       'Vp, м/с;'
       'Vs, м/с;'
       'E дин, ГПа;'
       'nu дин;'
       'Нагрузка P, кН;'
-      '${record.strengthTestType == 0 ? "Прочность Rc, МПа" : "Прочность sigma_p, МПа"};'
+      '${record.strengthTestType == 0 ? "Предел Rc, МПа" : "Предел sigma_p, МПа"};'
       'Среднее по партии, МПа\r\n',
     );
 

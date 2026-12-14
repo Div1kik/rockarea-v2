@@ -152,6 +152,18 @@ class _StrengthCalculatorSheetState extends State<StrengthCalculatorSheet> {
                   controller: loadCtrl,
                   autofocus: true,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) {
+                    final raw = cipherCtrl.text.trim().split(RegExp(r'\s+'));
+                    setState(() {
+                      s.part1 = raw.isNotEmpty ? raw[0] : '';
+                      s.part2 = raw.length > 1 ? raw[1] : '';
+                      s.part3 = raw.length > 2 ? raw[2] : '';
+                      s.loadKn = double.tryParse(loadCtrl.text.replaceAll(',', '.')) ?? 0.0;
+                      s.condition = condition;
+                    });
+                    Navigator.pop(ctx);
+                  },
                   decoration: const InputDecoration(
                     hintText: '0.00',
                     hintStyle: TextStyle(color: Color(0xFF94A3B8)),

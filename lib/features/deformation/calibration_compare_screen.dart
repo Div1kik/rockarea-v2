@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -188,19 +190,19 @@ class _CalibrationCompareScreenState extends State<CalibrationCompareScreen> {
     final ind = _indentorResult;
 
     final sb = StringBuffer();
-    sb.write('СРАВНИТЕЛЬНЫЙ ПРОТОКОЛ ДЕФОРМАЦИОННЫХ ХАРАКТЕРИСТИК (1 ОБРАЗЕЦ)\r\n');
+    sb.write('Сравнение методов деформационных характеристик (1 образец)\r\n');
     sb.write('Образец;${_cipherCtrl.text};Порода;${_profile.name};Плотность, г/см3;${_rhoGcm3.toStringAsFixed(3)}\r\n');
     sb.write('\r\n');
-    sb.write('Метод испытания;E, ГПа;Откл. E;E0, ГПа;Откл. E0;Коэф. Пуассона v;Попереч. деф. mu\r\n');
+    sb.write('Метод испытания;E, ГПа;Откл. E;E0, ГПа;Откл. E0;Коэф. Пуассона v;Попер. деф. mu\r\n');
     sb.write(
-      '1. Пресс ГОСТ 28985 (Эталон);'
+      '1. Пресс ГОСТ 28985 (эталон);'
       '${pE?.toStringAsFixed(2) ?? "-"};0.0%;'
       '${pE0?.toStringAsFixed(2) ?? "-"};0.0%;'
       '${pNu?.toStringAsFixed(3) ?? "-"};'
       '${pMu?.toStringAsFixed(3) ?? "-"}\r\n',
     );
     sb.write(
-      '2. Сферические инденторы (LVDT);'
+      '2. Плоские инденторы (LVDT);'
       '${ind?['E']?.toStringAsFixed(2) ?? "-"};${_diffBadge(ind?['E'], pE)};'
       '${ind?['E0']?.toStringAsFixed(2) ?? "-"};${_diffBadge(ind?['E0'], pE0)};'
       '${ind?['nu']?.toStringAsFixed(3) ?? "-"};'
@@ -214,23 +216,45 @@ class _CalibrationCompareScreenState extends State<CalibrationCompareScreen> {
     );
 
     if (pE != null && pE > 0 && usE != null && usE > 0) {
-      sb.write('\r\nКалибровочный коэф. ультразвука k_дин = E_пресс / E_дин;${(pE / usE).toStringAsFixed(3)}\r\n');
+      sb.write('\r\nКалибровка коэф. ультразвука k_уз = E_пресс / E_дин;${(pE / usE).toStringAsFixed(3)}\r\n');
     }
     if (pE != null && pE > 0 && ind != null && ind['E']! > 0) {
-      sb.write('Калибровочный коэф. индентора k_инд = E_пресс / E_инд;${(pE / ind['E']!).toStringAsFixed(3)}\r\n');
+      sb.write('Калибровка коэф. индентор k_инд = E_пресс / E_инд;${(pE / ind['E']!).toStringAsFixed(3)}\r\n');
     }
 
     final formatted = 'sep=;\r\n${sb.toString()}';
     final bytes = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(formatted)];
-    final filename = 'Калибровка_${_cipherCtrl.text.replaceAll(RegExp(r'[^\w\dА-Яа-я]'), '_')}.csv';
+    final filename = 'Сравнение_${_cipherCtrl.text.replaceAll(RegExp(r'[^\w\d\u0400-\u04FF-]'), '_')}.csv';
 
+    final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
     File file;
     try {
-      file = File('/storage/emulated/0/Download/$filename');
-      await file.writeAsBytes(bytes, flush: true);
+      if (isDesktop) {
+        final savePath = await FilePicker.platform.saveFile(
+          dialogTitle: 'Сохранить сравнение методов',
+          fileName: filename,
+          type: FileType.custom,
+          allowedExtensions: const ['csv'],
+        );
+        if (savePath == null || savePath.trim().isEmpty) return;
+        file = File(savePath);
+        await file.writeAsBytes(bytes, flush: true);
+      } else {
+        Directory? target;
+        for (final cand in [Directory('/storage/emulated/0/Documents/RockArea'), Directory('/storage/emulated/0/Download/RockArea')]) {
+          try { if (!await cand.exists()) await cand.create(recursive: true); target = cand; break; } catch (_) {}
+        }
+        target ??= Directory('${(await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory()).path}/RockArea');
+        if (!await target.exists()) await target.create(recursive: true);
+        file = File('${target.path}/$filename');
+        await file.writeAsBytes(bytes, flush: true);
+      }
     } catch (_) {
-      final dir = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
-      file = File('${dir.path}/$filename');
+      if (isDesktop) return;
+      final dir = await getApplicationDocumentsDirectory();
+      final rockDir = Directory('${dir.path}/RockArea');
+      if (!await rockDir.exists()) await rockDir.create(recursive: true);
+      file = File('${rockDir.path}/$filename');
       await file.writeAsBytes(bytes, flush: true);
     }
 
@@ -238,9 +262,9 @@ class _CalibrationCompareScreenState extends State<CalibrationCompareScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: const Color(0xFF059669),
-          content: Text('Сравнение сохранено в Загрузки:\n${file.path}'),
+          content: Text('Сравнение сохранено:\n${file.path}'),
           action: SnackBarAction(
-            label: 'Отправить',
+            label: 'Поделиться',
             textColor: Colors.white,
             onPressed: () => Share.shareXFiles([XFile(file.path)]),
           ),

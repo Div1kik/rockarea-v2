@@ -739,7 +739,7 @@ class _VectorPolygonEditorState extends State<VectorPolygonEditor> {
           Image.file(File(widget.imagePath), fit: BoxFit.fill),
 
           if (_isA4CalibMode && _a4Corners.length == 4)
-            CustomPaint(painter: _A4FrameOnlyPainter(corners: a4Screen)),
+            IgnorePointer(child: CustomPaint(painter: _A4FrameOnlyPainter(corners: a4Screen))),
 
           CustomPaint(
             painter: _CleanPolygonPainter(
@@ -843,10 +843,13 @@ class _VectorPolygonEditorState extends State<VectorPolygonEditor> {
         ),
         body: LayoutBuilder(
           builder: (context, constraints) {
-            final screenAspect = constraints.maxWidth / constraints.maxHeight;
+            final double panelHeight = constraints.maxWidth >= 1100 ? 240.0 : 200.0;
+            final double availableHeight = constraints.maxHeight > panelHeight + 1 ? constraints.maxHeight - panelHeight : 1.0;
+            final double availableWidth = constraints.maxWidth > 1 ? constraints.maxWidth : 1.0;
+            final screenAspect = availableWidth / availableHeight;
             final Size canvasSize = (screenAspect > imgAspect)
-                ? Size(constraints.maxHeight * imgAspect, constraints.maxHeight)
-                : Size(constraints.maxWidth, constraints.maxWidth / imgAspect);
+                ? Size(availableHeight * imgAspect, availableHeight)
+                : Size(availableWidth, availableWidth / imgAspect);
 
             _recalculateScale(canvasSize);
             final bool isManipulating = _activePointIndex != -1 || _isDraggingWholeObject || _isLassoMode || _isEraserMode;
@@ -1060,7 +1063,7 @@ class _VectorPolygonEditorState extends State<VectorPolygonEditor> {
                 ),
 
                 Container(
-                  height: constraints.maxWidth >= 1100 ? 240 : 200,
+                  height: panelHeight,
                   decoration: const BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.vertical(top: Radius.circular(20)),

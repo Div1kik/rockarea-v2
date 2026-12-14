@@ -387,7 +387,7 @@ class DeformationExportService {
 
     final sb = StringBuffer();
     sb.write(
-      '№;'
+      '"№_";'
       '"Шифр пробы";'
       '"Скважина";'
       '"Интервал, м";'
@@ -395,19 +395,19 @@ class DeformationExportService {
       '"Состояние";'
       '"Методика определения";'
       '"Пористость n, %";'
-      '"Предел прочности Rc, МПа";'
+      '"Прив. предел Rc, МПа";'
       '"Модуль упругости E, ГПа";'
       '"Модуль деформации E0, ГПа";'
       '"Коэф. Пуассона ν";'
-      '"Коэф. попереч. деф. μ"\r\n',
+      '"Коэф. попер. деф. μ"\r\n',
     );
     sb.write('1;2;3;4;5;6;7;8;9;10;11;12;13\r\n');
 
     for (int i = 0; i < records.length; i++) {
       final r = records[i];
       final methodStr = r.method == DeformationCalcMethod.indenters
-          ? 'Сф. инденторы (ГОСТ 24941-81 / 59958-2021)'
-          : 'Копер Протодьяконова (ГОСТ 21153.1-75) + пористость';
+          ? 'Пл. инденторы (ГОСТ 24941-81 / 59958-2021)'
+          : 'Копёр Протодьяконова (ГОСТ 21153.1-75) + пористость';
       final porStr = r.porosityPercent != null ? r.porosityPercent!.toStringAsFixed(1) : '-';
 
       sb.write(

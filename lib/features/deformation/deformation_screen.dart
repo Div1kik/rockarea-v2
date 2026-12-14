@@ -315,10 +315,10 @@ class DeformationStorageService {
   }) async {
     final res = record.calculate();
     final sb = StringBuffer();
-    sb.write('ВЕДОМОСТЬ ДЕФОРМАЦИОННЫХ ХАРАКТЕРИСТИК (ГОСТ 24941-81 / ГОСТ Р 59958-2021)\r\n');
+    sb.write('Деформационные характеристики (ГОСТ 24941-81 / ГОСТ Р 59958-2021)\r\n');
     sb.write('Шифр пробы;${record.cipher.isNotEmpty ? record.cipher : record.id};Дата;${record.date}\r\n');
     sb.write('Скважина;${record.borehole};Интервал;${record.interval};Состояние;${record.condition}\r\n');
-    sb.write('Литотип;${record.lithotype.name};Метод;${record.methodBranch == 0 ? (record.useDualLvdtSensors ? "Инденторы + 2 датчика LVDT" : "Инденторы (траверса)") : "Протодьяконов + пористость"}\r\n');
+    sb.write('Литотип;${record.lithotype.name};Метод;${record.methodBranch == 0 ? (record.useDualLvdtSensors ? "Инденторы + 2 датчика LVDT" : "Инденторы (ручной)") : "Протодьяконов + пористость"}\r\n');
     sb.write('\r\n');
     sb.write('Модуль упругости E, ГПа;Модуль деформации E0, ГПа;Коэф. Пуассона v;Коэф. поперечной деформации mu;Пористость n, %\r\n');
     sb.write(
@@ -331,7 +331,7 @@ class DeformationStorageService {
 
     if (record.methodBranch == 0) {
       sb.write('\r\n');
-      sb.write('Опыт;P1, кН;P2, кН;h1 ср., мм;h2 ср., мм;h1 разгр., мм;h2 кан.1, мм;h2 кан.2, мм;Перекос, %\r\n');
+      sb.write('Цикл;P1, кН;P2, кН;h1 исх., мкм;h2 исх., мкм;h1 разг., мкм;h2 дат.1, мкм;h2 дат.2, мкм;Перекос, %\r\n');
       for (int i = 0; i < record.trials.length; i++) {
         final t = record.trials[i];
         sb.write(

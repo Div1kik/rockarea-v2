@@ -136,7 +136,7 @@ class ProtoStorageService {
     required ProtodyakonovRecord record,
   }) async {
     final sb = StringBuffer();
-    sb.write('ВЕДОМОСТЬ ПО ПРОТОДЬЯКОНОВУ (l / n)\r\n');
+    sb.write('Определение крепости по Протодьяконову (l / n)\r\n');
     sb.write('Шифр пробы;${record.cipher.isNotEmpty ? record.cipher : record.id};Дата;${record.date}\r\n');
     sb.write('Литотип;${record.lithotype.name};Состояние;${record.condition}\r\n');
     sb.write('\r\n');

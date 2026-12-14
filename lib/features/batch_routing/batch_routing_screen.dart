@@ -591,18 +591,19 @@ class BatchRoutingStorage {
     final selectedPressKinds = pressKinds ?? PressTestKind.values.toSet();
     final pressFilterActive = selected.contains(BatchExportSection.press) && selectedPressKinds.length < PressTestKind.values.length;
     final sb = StringBuffer();
-    final headers = <String>['Партия', 'Порода', 'Шифр пробы', 'Образец', 'Сост. (n/w/d)'];
+    sb.write('sep=;\r\n');
+    final headers = <String>['Партия', 'Литотип', 'Шифр пробы', 'Образец', 'Сост. (n/w/d)'];
     if (selected.contains(BatchExportSection.moisture)) {
       headers.addAll(['m до, г', 'm после, г', 'Влажность W, %']);
     }
     if (selected.contains(BatchExportSection.dimensions)) {
-      headers.addAll(['Диаметр d, мм', 'Высота h, мм', 'Плотн. геом., г/см3']);
+      headers.addAll(['Диаметр d, мм', 'Длина h, мм', 'Расч. плотн., г/см3']);
     }
     if (selected.contains(BatchExportSection.waterDensity)) {
-      headers.addAll(['m обр., г', 'm в воде, г', 'Плотн. в воде, г/см3']);
+      headers.addAll(['m возд., г', 'm в воде, г', 'Плотн. в воде, г/см3']);
     }
     if (selected.contains(BatchExportSection.press)) {
-      headers.addAll(['Площадь раскола, см2', 'Тип пресса', 'Нагрузка P, кН', 'Прочность / предел, МПа']);
+      headers.addAll(['Площадь скола, см2', 'Тип пресса', 'Нагрузка P, кН', 'Предел / Среднее, МПа']);
     }
     if (selected.contains(BatchExportSection.ultrasonic)) headers.addAll(['Vp, м/с']);
     if (selected.contains(BatchExportSection.protodyakonov)) headers.addAll(['Протодьяконов l/n, мм/уд.']);
@@ -610,7 +611,7 @@ class BatchRoutingStorage {
       headers.addAll(['Срез: угол, град (ГОСТ 21153.5-88)', 'Срез: нагрузка, кН (ГОСТ 21153.5-88)']);
     }
     if (selected.contains(BatchExportSection.triaxialCompression)) {
-      headers.addAll(['Трёхосное: боковая нагрузка, кН (ГОСТ 21153.3-85)', 'Трёхосное: вертикальная нагрузка, кН (ГОСТ 21153.3-85)']);
+      headers.addAll(['Трёхосное: боковая нагрузка, МПа (ГОСТ 21153.3-85)', 'Трёхосное: вертикальная нагрузка, МПа (ГОСТ 21153.3-85)']);
     }
     headers.addAll(['Исполнитель', 'Дата и время выполнения образца']);
     sb.write('${headers.join(';')}\r\n');
