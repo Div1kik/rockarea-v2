@@ -1,8 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Синхронизация с локальным сервером RockArea (HTTP в локальной сети / через adb forward) -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="rockarea"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"
             android:exported="true"

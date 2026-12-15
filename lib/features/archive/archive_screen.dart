@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/archive_service.dart';
+import '../../core/auth_service.dart';
 import '../../core/export_service.dart';
 import '../strength/strength_calculator_sheet.dart';
 
@@ -30,6 +31,12 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
   }
 
   void _openStrengthForRecord(TestRecord record) {
+    if (!AuthService.instance.canEditData) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Роль «Наблюдатель»: редактирование записей недоступно')),
+      );
+      return;
+    }
     final List<SampleStrengthData> items = [];
     for (int i = 0; i < record.samples.length; i++) {
       final s = record.samples[i];
@@ -145,14 +152,15 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
                                     tooltip: 'Экспорт таблицы',
                                     onPressed: () => ExportService.exportGeometryOnly(context: context, record: r),
                                   ),
-                                  IconButton(
-                                    icon: const Icon(Icons.delete_outline, color: Color(0xFFDC2626)),
-                                    tooltip: 'Удалить серию',
-                                    onPressed: () async {
-                                      await ArchiveService.deleteRecord(r.id);
-                                      _loadRecords();
-                                    },
-                                  ),
+                                  if (AuthService.instance.canDeleteData)
+                                    IconButton(
+                                      icon: const Icon(Icons.delete_outline, color: Color(0xFFDC2626)),
+                                      tooltip: 'Удалить серию',
+                                      onPressed: () async {
+                                        await ArchiveService.deleteRecord(r.id);
+                                        _loadRecords();
+                                      },
+                                    ),
                                 ],
                               ),
                               const Divider(height: 20, color: Color(0xFFF1F5F9)),

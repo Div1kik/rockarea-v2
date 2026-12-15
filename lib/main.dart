@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
+import 'core/auth_service.dart';
+import 'features/account/account_screen.dart';
 import 'features/archive/archive_screen.dart';
 import 'features/batch_routing/batch_routing_screen.dart';
 import 'features/calculator/circle_calculator_screen.dart';
@@ -12,8 +14,9 @@ import 'features/protodyakonov/protodyakonov_screen.dart';
 import 'features/segmentation/vector_polygon_editor.dart';
 import 'features/files/rockarea_files_screen.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await AuthService.instance.init();
   runApp(const RockAreaApp());
 }
 
@@ -221,6 +224,27 @@ class MainMenuScreen extends StatelessWidget {
         title: const Text('ROCKAREA LAB'),
         centerTitle: !isDesktop,
         actions: [
+          AnimatedBuilder(
+            animation: AuthService.instance,
+            builder: (context, _) {
+              final auth = AuthService.instance;
+              return IconButton(
+                icon: Icon(
+                  auth.isLoggedIn ? Icons.verified_user_outlined : Icons.account_circle_outlined,
+                  color: auth.isLoggedIn ? const Color(0xFF059669) : const Color(0xFF475569),
+                ),
+                tooltip: auth.isLoggedIn
+                    ? '${auth.user!.displayName} · ${auth.user!.role.label}'
+                    : 'Аккаунт и сервер (локальный режим)',
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const AccountScreen()),
+                  );
+                },
+              );
+            },
+          ),
           IconButton(
             icon: const Icon(Icons.snippet_folder_outlined, color: Color(0xFF0F766E)),
             tooltip: 'Файлы RockArea (экспорт/фото)',
@@ -332,14 +356,27 @@ class _HomeHero extends StatelessWidget {
             style: TextStyle(fontSize: 12, height: 1.35, color: Color(0xFF64748B)),
           ),
           const SizedBox(height: 14),
-          const Wrap(
+          Wrap(
             alignment: WrapAlignment.center,
             spacing: 8,
             runSpacing: 8,
             children: [
-              _HeroChip(icon: Icons.devices_outlined, label: 'ПК и смартфон'),
-              _HeroChip(icon: Icons.verified_outlined, label: 'ГОСТ 24941 · 21153'),
-              _HeroChip(icon: Icons.inventory_2_outlined, label: 'Партии и архив'),
+              const _HeroChip(icon: Icons.devices_outlined, label: 'ПК и смартфон'),
+              const _HeroChip(icon: Icons.verified_outlined, label: 'ГОСТ 24941 · 21153'),
+              const _HeroChip(icon: Icons.inventory_2_outlined, label: 'Партии и архив'),
+              AnimatedBuilder(
+                animation: AuthService.instance,
+                builder: (context, _) {
+                  final auth = AuthService.instance;
+                  if (auth.isLoggedIn) {
+                    return _HeroChip(
+                      icon: Icons.person_outline,
+                      label: '${auth.user!.displayName} · ${auth.user!.role.label}',
+                    );
+                  }
+                  return const _HeroChip(icon: Icons.cloud_off_outlined, label: 'Локальный режим');
+                },
+              ),
             ],
           ),
         ],

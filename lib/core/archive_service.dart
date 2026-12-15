@@ -48,12 +48,16 @@ class TestRecord {
   final double totalAreaCm2;
   List<SampleItem> samples;
 
+  /// Время последнего изменения в миллисекундах (используется синхронизацией).
+  int updatedAtMs;
+
   TestRecord({
     required this.id,
     required this.date,
     required this.imagePath,
     required this.totalAreaCm2,
     required this.samples,
+    this.updatedAtMs = 0,
   });
 
   Map<String, dynamic> toJson() => {
@@ -62,6 +66,7 @@ class TestRecord {
     'imagePath': imagePath,
     'totalAreaCm2': totalAreaCm2,
     'samples': samples.map((s) => s.toJson()).toList(),
+    'updatedAtMs': updatedAtMs,
   };
 
   factory TestRecord.fromJson(Map<String, dynamic> json) => TestRecord(
@@ -73,6 +78,7 @@ class TestRecord {
             ?.map((e) => SampleItem.fromJson(e as Map<String, dynamic>))
             .toList() ??
         [],
+    updatedAtMs: (json['updatedAtMs'] as num?)?.toInt() ?? 0,
   );
 }
 
@@ -91,9 +97,10 @@ class ArchiveService {
     }
   }
 
-  static Future<void> saveRecord(TestRecord record) async {
+  static Future<void> saveRecord(TestRecord record, {int? updatedAtMsOverride}) async {
     final prefs = await SharedPreferences.getInstance();
     final records = await getRecords();
+    record.updatedAtMs = updatedAtMsOverride ?? DateTime.now().millisecondsSinceEpoch;
     final existingIdx = records.indexWhere((r) => r.id == record.id);
     if (existingIdx != -1) {
       records[existingIdx] = record;

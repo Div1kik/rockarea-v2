@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xml/xml.dart';
 import '../deformation/lithotype_db.dart';
 import '../segmentation/vector_polygon_editor.dart';
+import '../../core/auth_service.dart';
 
 enum TestRouteType {
   moisture,
@@ -470,13 +471,18 @@ class BatchRoutingProject {
   String lithotypeId;
   List<ProbeGroup> probes;
 
+  /// Время последнего изменения в миллисекундах (используется синхронизацией).
+  int updatedAtMs;
+
   BatchRoutingProject({
     required this.id,
     required this.date,
     this.title = '',
     this.lithotypeId = 'unknown_rock',
     List<ProbeGroup>? probes,
-  }) : probes = probes ?? [ProbeGroup(id: 'p_1', code: 'Проба 1', plannedCount: 6)];
+    int? updatedAtMs,
+  })  : probes = probes ?? [ProbeGroup(id: 'p_1', code: 'Проба 1', plannedCount: 6)],
+        updatedAtMs = updatedAtMs ?? DateTime.now().millisecondsSinceEpoch;
 
   String get displayBatchName => title.trim().isNotEmpty ? title.trim() : id;
 
@@ -491,6 +497,7 @@ class BatchRoutingProject {
         'title': title,
         'lithotypeId': lithotypeId,
         'probes': probes.map((p) => p.toJson()).toList(),
+        'updatedAtMs': updatedAtMs,
       };
 
   factory BatchRoutingProject.fromJson(Map<String, dynamic> json) => BatchRoutingProject(
@@ -502,6 +509,7 @@ class BatchRoutingProject {
                 ?.map((e) => ProbeGroup.fromJson(e as Map<String, dynamic>))
                 .toList() ??
             [],
+        updatedAtMs: (json['updatedAtMs'] as num?)?.toInt(),
       );
 }
 
@@ -521,9 +529,10 @@ class BatchRoutingStorage {
     }
   }
 
-  static Future<void> saveProject(BatchRoutingProject project) async {
+  static Future<void> saveProject(BatchRoutingProject project, {int? updatedAtMsOverride}) async {
     final prefs = await SharedPreferences.getInstance();
     final list = await getProjects();
+    project.updatedAtMs = updatedAtMsOverride ?? DateTime.now().millisecondsSinceEpoch;
     final idx = list.indexWhere((p) => p.id == project.id);
     if (idx != -1) {
       list[idx] = project;
@@ -1518,7 +1527,7 @@ class BatchRoutingStorage {
       if (cleaned.isEmpty) return null;
       return double.tryParse(cleaned);
     }
-    const intKeys = {'plannedCount', 'dropsN'};
+    const intKeys = {'plannedCount', 'dropsN', 'updatedAtMs'};
     if (intKeys.contains(key)) {
       final cleaned = value.replaceAll(',', '.').split('.').first;
       if (cleaned.isEmpty) return null;
@@ -2777,6 +2786,12 @@ class _BatchRoutingModuleScreenState extends State<BatchRoutingModuleScreen> {
   }
 
   Future<void> _confirmAndDeleteProject(BatchRoutingProject project) async {
+    if (!AuthService.instance.canDeleteData) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Удаление партий доступно только администратору')),
+      );
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -3098,11 +3113,13 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
   }
 
   Future<void> _autoSaveSilently() async {
+    if (!AuthService.instance.canEditData) return;
     _project.title = _titleCtrl.text.trim();
     await BatchRoutingStorage.saveProject(_project);
   }
 
   void _mutateAndAutoSave(VoidCallback action) {
+    if (!AuthService.instance.canEditData) return;
     setState(action);
     _autoSaveSilently();
   }
@@ -3719,6 +3736,14 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
   }
 
   Future<void> _saveWithFeedback() async {
+    if (!AuthService.instance.canEditData) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Роль «Наблюдатель»: изменение и сохранение партий недоступны')),
+        );
+      }
+      return;
+    }
     await _autoSaveSilently();
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -3730,8 +3755,11 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
   @override
   Widget build(BuildContext context) {
     _project.title = _titleCtrl.text.trim();
+    final bool readOnly = !AuthService.instance.canEditData;
 
-    return PopScope(
+    return Stack(
+      children: [
+        PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
@@ -3886,6 +3914,36 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
           },
         ),
       ),
+        ),
+        if (readOnly)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: Material(
+              color: const Color(0xFFFFF7ED),
+              elevation: 6,
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  child: Row(
+                    children: const [
+                      Icon(Icons.lock_outline, size: 16, color: Color(0xFFB45309)),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Режим просмотра: роль «Наблюдатель» не позволяет изменять партии',
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF92400E)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 
