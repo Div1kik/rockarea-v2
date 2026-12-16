@@ -6,6 +6,7 @@ import 'package:excel/excel.dart' hide Border;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -156,10 +157,11 @@ class RoutedSample {
   String shearCutKind; // 'saw' — по распилу, 'fracture' — по трещине
   double? shearCutNormalLoadKn;
   double? shearCutLoadKn;
-  // Deformation characteristics (E, E0, nu)
+  // Deformation characteristics (E, E0, nu, mu) — ввод с пресса (основной способ)
   double? deformationE;
   double? deformationE0;
   double? deformationNu;
+  double? deformationMu;
   // Triaxial compression (GOST 21153.3-85)
   double? triaxialLateralLoadKn;
   double? triaxialVerticalLoadKn;
@@ -192,6 +194,7 @@ class RoutedSample {
     this.deformationE,
     this.deformationE0,
     this.deformationNu,
+    this.deformationMu,
     this.triaxialLateralLoadKn,
     this.triaxialVerticalLoadKn,
     this.tpUs,
@@ -312,6 +315,7 @@ class RoutedSample {
         'deformationE': deformationE,
         'deformationE0': deformationE0,
         'deformationNu': deformationNu,
+        'deformationMu': deformationMu,
         'triaxialLateralLoadKn': triaxialLateralLoadKn,
         'triaxialVerticalLoadKn': triaxialVerticalLoadKn,
         'tpUs': tpUs,
@@ -350,6 +354,7 @@ class RoutedSample {
       deformationE: (json['deformationE'] as num?)?.toDouble(),
       deformationE0: (json['deformationE0'] as num?)?.toDouble(),
       deformationNu: (json['deformationNu'] as num?)?.toDouble(),
+      deformationMu: (json['deformationMu'] as num?)?.toDouble(),
       triaxialLateralLoadKn: (json['triaxialLateralLoadKn'] as num?)?.toDouble(),
       triaxialVerticalLoadKn: (json['triaxialVerticalLoadKn'] as num?)?.toDouble(),
       tpUs: (json['tpUs'] as num?)?.toDouble(),
@@ -382,7 +387,7 @@ class ProbeGroup {
     required this.id,
     this.code = '',
     this.condition = 'n',
-    this.plannedCount = 6,
+    this.plannedCount = 1,
     this.defaultPressKind = PressTestKind.compression,
     Set<TestRouteType>? routes,
     List<RoutedSample>? samples,
@@ -490,7 +495,7 @@ class ProbeGroup {
       parsedRoutes.add(TestRouteType.dimensions);
       parsedRoutes.add(TestRouteType.waterDensity);
     }
-    final count = (json['plannedCount'] as num?)?.toInt() ?? 6;
+    final count = (json['plannedCount'] as num?)?.toInt() ?? 1;
     final cond = json['condition'] as String? ?? 'n';
     final kindStr = json['defaultPressKind'] as String?;
     final parsedKind = PressTestKind.values.firstWhere(
@@ -538,7 +543,7 @@ class BatchRoutingProject {
     this.lithotypeId = 'unknown_rock',
     List<ProbeGroup>? probes,
     int? updatedAtMs,
-  })  : probes = probes ?? [ProbeGroup(id: 'p_1', code: 'Проба 1', plannedCount: 6)],
+  })  : probes = probes ?? [ProbeGroup(id: 'p_1', code: 'Проба 1', plannedCount: 1)],
         updatedAtMs = updatedAtMs ?? DateTime.now().millisecondsSinceEpoch;
 
   String get displayBatchName => title.trim().isNotEmpty ? title.trim() : id;
@@ -1639,6 +1644,7 @@ class BatchRoutingStorage {
       'deformationE',
       'deformationE0',
       'deformationNu',
+      'deformationMu',
     };
     if (doubleKeys.contains(key)) {
       final cleaned = value.replaceAll(',', '.');
@@ -3207,6 +3213,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
   late TabController _tabCtrl;
   late TextEditingController _titleCtrl;
   bool _headerCollapsed = false;
+  final Set<String> _expandedProbes = <String>{};
 
   @override
   void initState() {
@@ -3274,17 +3281,44 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     return leave ?? false;
   }
 
+  int _nextProbeNumber() {
+    int maxNo = 0;
+    for (final p in _project.probes) {
+      final n = int.tryParse(TestCipher.probeNumber(p.code));
+      if (n != null && n > maxNo) maxNo = n;
+    }
+    return maxNo >= _project.probes.length ? maxNo + 1 : _project.probes.length + 1;
+  }
+
   void _addProbe() {
+    final id = 'p_${DateTime.now().microsecondsSinceEpoch}';
     _mutateAndAutoSave(() {
-      final idx = _project.probes.length + 1;
       _project.probes.add(
         ProbeGroup(
-          id: 'p_${DateTime.now().microsecondsSinceEpoch}',
-          code: 'Проба $idx',
-          plannedCount: 6,
+          id: id,
+          code: 'Проба ${_nextProbeNumber()}',
+          plannedCount: 1,
           routes: <TestRouteType>{},
         ),
       );
+      _expandedProbes.add(id);
+    });
+  }
+
+  void _insertProbeAt(int index) {
+    final id = 'p_${DateTime.now().microsecondsSinceEpoch}';
+    _mutateAndAutoSave(() {
+      final pos = index.clamp(0, _project.probes.length);
+      _project.probes.insert(
+        pos,
+        ProbeGroup(
+          id: id,
+          code: 'Проба ${_nextProbeNumber()}',
+          plannedCount: 1,
+          routes: <TestRouteType>{},
+        ),
+      );
+      _expandedProbes.add(id);
     });
   }
 
@@ -3354,9 +3388,9 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
 
   Future<void> _openBatchGeneratorDialog() async {
     final prefixCtrl = TextEditingController(text: 'Проба');
-    final countCtrl = TextEditingController(text: '44');
+    final countCtrl = TextEditingController();
     final startIdxCtrl = TextEditingController(text: '1');
-    final samplesCtrl = TextEditingController(text: '6');
+    final samplesCtrl = TextEditingController();
     final selectedConds = <String>{'n'};
     final selectedRoutes = <TestRouteType>{};
     final selectedPressKinds = <PressTestKind>{PressTestKind.compression};
@@ -3407,6 +3441,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                         keyboardType: TextInputType.number,
                         decoration: const InputDecoration(
                           labelText: 'Кол-во проб',
+                          hintText: 'напр. 5',
                           border: OutlineInputBorder(),
                           isDense: true,
                         ),
@@ -3419,6 +3454,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                         keyboardType: TextInputType.number,
                         decoration: const InputDecoration(
                           labelText: 'Обр. в пробе',
+                          hintText: 'напр. 6',
                           border: OutlineInputBorder(),
                           isDense: true,
                         ),
@@ -3534,9 +3570,21 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
               onPressed: () {
-                final count = (int.tryParse(countCtrl.text.trim()) ?? 1).clamp(1, 200);
+                final countRaw = countCtrl.text.trim();
+                final samplesRaw = samplesCtrl.text.trim();
+                final countParsed = int.tryParse(countRaw);
+                final samplesParsed = int.tryParse(samplesRaw);
+                if (countRaw.isEmpty || countParsed == null || countParsed < 1) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Укажите количество проб')));
+                  return;
+                }
+                if (samplesRaw.isEmpty || samplesParsed == null || samplesParsed < 1) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Укажите число образцов в пробе')));
+                  return;
+                }
+                final count = countParsed.clamp(1, 200);
                 final startNo = int.tryParse(startIdxCtrl.text.trim()) ?? 1;
-                final perProbe = (int.tryParse(samplesCtrl.text.trim()) ?? 6).clamp(1, 100);
+                final perProbe = samplesParsed.clamp(1, 100);
                 final prefix = prefixCtrl.text.trim().isNotEmpty ? prefixCtrl.text.trim() : 'Проба';
 
                 _mutateAndAutoSave(() {
@@ -4083,7 +4131,10 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     return ListView(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 28),
       children: [
-        _responsiveRows([for (int i = 0; i < _project.probes.length; i++) _buildProbeCard(i)], minItemWidth: 760),
+        for (int i = 0; i < _project.probes.length; i++) ...[
+          _buildProbeCard(i),
+          if (i < _project.probes.length - 1) _buildInsertProbeRow(i + 1),
+        ],
         const SizedBox(height: 6),
         Row(
           children: [
@@ -4112,8 +4163,48 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     );
   }
 
+  /// Светлый «плюсик» между пробами для вставки новой пробы в нужное место.
+  Widget _buildInsertProbeRow(int atIndex) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1),
+      child: Row(
+        children: [
+          const Expanded(child: Divider(color: Color(0xFFE2E8F0), height: 1)),
+          const SizedBox(width: 6),
+          InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: () => _insertProbeAt(atIndex),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: const [
+                  Icon(Icons.add, size: 14, color: Color(0xFF94A3B8)),
+                  SizedBox(width: 2),
+                  Text('Проба', style: TextStyle(fontSize: 10, color: Color(0xFF94A3B8), fontWeight: FontWeight.w600)),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          const Expanded(child: Divider(color: Color(0xFFE2E8F0), height: 1)),
+        ],
+      ),
+    );
+  }
+
   Widget _buildProbeCard(int index) {
     final probe = _project.probes[index];
+    final expanded = _expandedProbes.contains(probe.id);
+    final numberText = TestCipher.probeNumber(probe.code);
+    final routesSummary = probe.routes.isEmpty
+        ? 'Испытания не выбраны'
+        : probe.routes.map(_routeShortTitle).join(' • ');
     return Card(
       color: Colors.white,
       margin: const EdgeInsets.only(bottom: 8),
@@ -4126,33 +4217,56 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             Row(
               children: [
                 SizedBox(
-                  width: 22,
+                  width: 20,
                   child: Text(
                     '${index + 1}',
                     style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Color(0xFF2563EB)),
                   ),
                 ),
                 Expanded(
-                  child: TextFormField(
-                    key: ValueKey('probe_code_${probe.id}'),
-                    initialValue: probe.code,
-                    decoration: const InputDecoration(
-                      hintText: 'Шифр пробы',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(horizontal: 7, vertical: 6),
-                    ),
-                    onChanged: (v) {
-                      probe.code = v.trim();
-                      _autoSaveSilently();
-                    },
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 9),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF1F5F9),
+                          border: Border.all(color: const Color(0xFFCBD5E1)),
+                          borderRadius: const BorderRadius.horizontal(left: Radius.circular(4)),
+                        ),
+                        child: const Text(
+                          'Проба',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                        ),
+                      ),
+                      Expanded(
+                        child: TextFormField(
+                          key: ValueKey('probe_code_${probe.id}'),
+                          initialValue: numberText,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                          decoration: const InputDecoration(
+                            hintText: '№',
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.horizontal(right: Radius.circular(4)),
+                            ),
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(horizontal: 7, vertical: 8),
+                          ),
+                          onChanged: (v) {
+                            final n = v.trim();
+                            probe.code = n.isEmpty ? '' : 'Проба $n';
+                            _autoSaveSilently();
+                          },
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(width: 4),
                 _condMiniSelector(probe),
                 const SizedBox(width: 4),
                 SizedBox(
-                  width: 54,
+                  width: 50,
                   child: TextFormField(
                     key: ValueKey('probe_cnt_${probe.id}'),
                     initialValue: probe.plannedCount.toString(),
@@ -4188,93 +4302,134 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                   ),
               ],
             ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 4,
+            Row(
               children: [
-                _probeMetaTextField(
-                  key: ValueKey('probe_obj_${probe.id}'),
-                  label: 'Объект',
-                  hint: 'Объект-1',
-                  width: 96,
-                  initialValue: probe.objectName,
-                  onChanged: (v) {
-                    probe.objectName = v.trim();
-                    _autoSaveSilently();
-                  },
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 2, top: 4),
+                    child: Text(
+                      routesSummary,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        height: 1.25,
+                        color: probe.routes.isEmpty ? const Color(0xFF94A3B8) : const Color(0xFF475569),
+                      ),
+                    ),
+                  ),
                 ),
-                _probeMetaTextField(
-                  key: ValueKey('probe_well_${probe.id}'),
-                  label: '№ скважины',
-                  hint: 'СКВ-1',
-                  width: 104,
-                  initialValue: probe.wellNo,
-                  onChanged: (v) {
-                    probe.wellNo = v.trim();
-                    _autoSaveSilently();
-                  },
-                ),
-                _probeMetaNumField(
-                  key: ValueKey('probe_int_from_${probe.id}'),
-                  label: 'Интервал от',
-                  hint: '0,00',
-                  width: 92,
-                  initialValue: probe.intervalFrom,
-                  onChanged: (v) => _mutateAndAutoSave(() => probe.intervalFrom = v),
-                ),
-                _probeMetaNumField(
-                  key: ValueKey('probe_int_to_${probe.id}'),
-                  label: 'Интервал до',
-                  hint: '0,00',
-                  width: 92,
-                  initialValue: probe.intervalTo,
-                  onChanged: (v) => _mutateAndAutoSave(() => probe.intervalTo = v),
-                ),
-                _probeMetaTextField(
-                  key: ValueKey('probe_series_${probe.id}'),
-                  label: 'Код серии',
-                  hint: 'авто',
-                  width: 84,
-                  initialValue: probe.seriesCode,
-                  onChanged: (v) {
-                    probe.seriesCode = v.trim();
-                    _autoSaveSilently();
-                  },
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    minimumSize: const Size(0, 28),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () => setState(() {
+                    if (expanded) {
+                      _expandedProbes.remove(probe.id);
+                    } else {
+                      _expandedProbes.add(probe.id);
+                    }
+                  }),
+                  icon: Icon(expanded ? Icons.expand_less : Icons.expand_more, size: 16, color: const Color(0xFF2563EB)),
+                  label: Text(
+                    expanded ? 'Свернуть' : 'Детали',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                  ),
                 ),
               ],
             ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              children: [
-                _routeChip(probe, TestRouteType.moisture, 'Взвешивание (W)'),
-                _routeChip(probe, TestRouteType.dimensions, 'Обмер (d, h)'),
-                _routeChip(probe, TestRouteType.waterDensity, 'Плотность (вода)'),
-                _routeChip(probe, TestRouteType.press, 'Пресс'),
-                _routeChip(probe, TestRouteType.ultrasonic, 'Ультразвук'),
-                _routeChip(probe, TestRouteType.protodyakonov, 'Протодьяконов'),
-                _routeChip(probe, TestRouteType.shearCompression, 'Срез+сжатие'),
-                _routeChip(probe, TestRouteType.triaxialCompression, 'Трёхосное'),
-                _routeChip(probe, TestRouteType.shearAlong, 'Сдвиг (распил/трещина)'),
-                _routeChip(probe, TestRouteType.deformation, 'Деформации (E, E0, ν)'),
-              ],
-            ),
-            if (probe.routes.contains(TestRouteType.press)) ...[
+            if (expanded) ...[
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  _probeMetaTextField(
+                    key: ValueKey('probe_obj_${probe.id}'),
+                    label: 'Объект',
+                    hint: 'Объект-1',
+                    width: 96,
+                    initialValue: probe.objectName,
+                    onChanged: (v) {
+                      probe.objectName = v.trim();
+                      _autoSaveSilently();
+                    },
+                  ),
+                  _probeMetaTextField(
+                    key: ValueKey('probe_well_${probe.id}'),
+                    label: '№ скважины',
+                    hint: 'СКВ-1',
+                    width: 104,
+                    initialValue: probe.wellNo,
+                    onChanged: (v) {
+                      probe.wellNo = v.trim();
+                      _autoSaveSilently();
+                    },
+                  ),
+                  _probeMetaNumField(
+                    key: ValueKey('probe_int_from_${probe.id}'),
+                    label: 'Интервал от',
+                    hint: '0,00',
+                    width: 92,
+                    initialValue: probe.intervalFrom,
+                    onChanged: (v) => _mutateAndAutoSave(() => probe.intervalFrom = v),
+                  ),
+                  _probeMetaNumField(
+                    key: ValueKey('probe_int_to_${probe.id}'),
+                    label: 'Интервал до',
+                    hint: '0,00',
+                    width: 92,
+                    initialValue: probe.intervalTo,
+                    onChanged: (v) => _mutateAndAutoSave(() => probe.intervalTo = v),
+                  ),
+                  _probeMetaTextField(
+                    key: ValueKey('probe_series_${probe.id}'),
+                    label: 'Код серии',
+                    hint: 'авто',
+                    width: 84,
+                    initialValue: probe.seriesCode,
+                    onChanged: (v) {
+                      probe.seriesCode = v.trim();
+                      _autoSaveSilently();
+                    },
+                  ),
+                ],
+              ),
               const SizedBox(height: 6),
               Wrap(
                 spacing: 6,
                 runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  const Text('Метод пресса:', style: TextStyle(fontSize: 11, color: Color(0xFF475569))),
-                  _pressKindChip(probe, PressTestKind.compression, 'Сжатие Rc', const Color(0xFF2563EB)),
-                  _pressKindChip(probe, PressTestKind.tension, 'Растяжение σр', const Color(0xFF059669)),
-                  _pressKindChip(probe, PressTestKind.brazilian, 'Бразильский', const Color(0xFF0D9488)),
-                  _pressKindChip(probe, PressTestKind.spheres, 'Сфер. инд.', const Color(0xFFF97316)),
+                  _routeChip(probe, TestRouteType.moisture, 'Взвешивание (W)'),
+                  _routeChip(probe, TestRouteType.dimensions, 'Обмер (d, h)'),
+                  _routeChip(probe, TestRouteType.waterDensity, 'Плотность (вода)'),
+                  _routeChip(probe, TestRouteType.press, 'Пресс'),
+                  _routeChip(probe, TestRouteType.ultrasonic, 'Ультразвук'),
+                  _routeChip(probe, TestRouteType.protodyakonov, 'Протодьяконов'),
+                  _routeChip(probe, TestRouteType.shearCompression, 'Срез+сжатие'),
+                  _routeChip(probe, TestRouteType.triaxialCompression, 'Трёхосное'),
+                  _routeChip(probe, TestRouteType.shearAlong, 'Сдвиг (распил/трещина)'),
+                  _routeChip(probe, TestRouteType.deformation, 'Деформации (E, E0, ν, μ)'),
                 ],
               ),
+              if (probe.routes.contains(TestRouteType.press)) ...[
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text('Метод пресса:', style: TextStyle(fontSize: 11, color: Color(0xFF475569))),
+                    _pressKindChip(probe, PressTestKind.compression, 'Сжатие Rc', const Color(0xFF2563EB)),
+                    _pressKindChip(probe, PressTestKind.tension, 'Растяжение σр', const Color(0xFF059669)),
+                    _pressKindChip(probe, PressTestKind.brazilian, 'Бразильский', const Color(0xFF0D9488)),
+                    _pressKindChip(probe, PressTestKind.spheres, 'Сфер. инд.', const Color(0xFFF97316)),
+                  ],
+                ),
+              ],
             ],
           ],
         ),
@@ -5039,40 +5194,65 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
       margin: const EdgeInsets.only(bottom: 5),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _rowLabel(probe, s, _sampleCipher(probe, s, TestRouteType.deformation)),
-            _photoIconButton(
-              hasPhoto: s.photoPath != null && s.photoPath!.isNotEmpty,
-              onTake: () => _captureSamplePhoto(probe, s),
-              onView: () => _showPhoto(s.photoPath!, _samplePhotoCode(probe, s)),
+            Row(
+              children: [
+                _rowLabel(probe, s, _sampleCipher(probe, s, TestRouteType.deformation)),
+                const SizedBox(width: 4),
+                const Expanded(
+                  child: Text(
+                    'Показания с пресса (ГОСТ 28985)',
+                    style: TextStyle(fontSize: 10, color: Color(0xFF64748B)),
+                  ),
+                ),
+                _photoIconButton(
+                  hasPhoto: s.photoPath != null && s.photoPath!.isNotEmpty,
+                  onTake: () => _captureSamplePhoto(probe, s),
+                  onView: () => _showPhoto(s.photoPath!, _samplePhotoCode(probe, s)),
+                ),
+              ],
             ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: _smallDoubleField('E, ГПа', s.deformationE, (v) {
-                _mutateAndAutoSave(() {
-                  s.deformationE = v;
-                  s.touchTimestamp();
-                });
-              }),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: _smallDoubleField('E0, ГПа', s.deformationE0, (v) {
-                _mutateAndAutoSave(() {
-                  s.deformationE0 = v;
-                  s.touchTimestamp();
-                });
-              }),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: _smallDoubleField('ν', s.deformationNu, (v) {
-                _mutateAndAutoSave(() {
-                  s.deformationNu = v;
-                  s.touchTimestamp();
-                });
-              }),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Expanded(
+                  child: _smallDoubleField('E, ГПа', s.deformationE, (v) {
+                    _mutateAndAutoSave(() {
+                      s.deformationE = v;
+                      s.touchTimestamp();
+                    });
+                  }),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _smallDoubleField('E0, ГПа', s.deformationE0, (v) {
+                    _mutateAndAutoSave(() {
+                      s.deformationE0 = v;
+                      s.touchTimestamp();
+                    });
+                  }),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _smallDoubleField('ν', s.deformationNu, (v) {
+                    _mutateAndAutoSave(() {
+                      s.deformationNu = v;
+                      s.touchTimestamp();
+                    });
+                  }),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _smallDoubleField('μ', s.deformationMu, (v) {
+                    _mutateAndAutoSave(() {
+                      s.deformationMu = v;
+                      s.touchTimestamp();
+                    });
+                  }),
+                ),
+              ],
             ),
           ],
         ),

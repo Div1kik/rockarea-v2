@@ -93,6 +93,12 @@ class DeformationRecord {
   double? rhoDGcm3;
   double? rhoSGcm3;
 
+  // Способ 3 (основной): реальные показания с пресса (ГОСТ 28985-91)
+  double? pressEGpa;
+  double? pressE0Gpa;
+  double? pressNu;
+  double? pressMu;
+
   DeformationRecord({
     required this.id,
     required this.date,
@@ -101,7 +107,7 @@ class DeformationRecord {
     this.interval = '',
     this.lithotypeId = 'unknown_rock',
     this.condition = 'n',
-    this.methodBranch = 0,
+    this.methodBranch = 2,
     this.useDualLvdtSensors = true,
     this.sphereRadiusMm = 7.5,
     this.frameComplianceMmPerKn = 0.0,
@@ -110,6 +116,10 @@ class DeformationRecord {
     this.protodyakonovF,
     this.rhoDGcm3,
     this.rhoSGcm3,
+    this.pressEGpa,
+    this.pressE0Gpa,
+    this.pressNu,
+    this.pressMu,
   }) : trials = trials ?? [IndentorTrial()];
 
   LithotypeProfile get lithotype => LithotypeDatabase.getById(lithotypeId);
@@ -153,6 +163,21 @@ class DeformationRecord {
     }
     if (condition == 'w') {
       nu = (nu + 0.02).clamp(0.12, 0.45);
+    }
+
+    if (methodBranch == 2) {
+      // Основной способ: реальные показания с пресса (ГОСТ 28985-91)
+      eGpa = (pressEGpa ?? 0.0).clamp(0.0, 1000.0);
+      e0Gpa = (pressE0Gpa ?? 0.0).clamp(0.0, 1000.0);
+      if (pressNu != null) nu = pressNu!.clamp(0.05, 0.49);
+      mu = (pressMu ?? nu).clamp(0.05, 0.49);
+      return {
+        'E': eGpa,
+        'E0': e0Gpa,
+        'nu': nu,
+        'mu': mu,
+        'nPct': nPct ?? -1.0,
+      };
     }
 
     if (methodBranch == 0) {
@@ -251,6 +276,10 @@ class DeformationRecord {
         'protodyakonovF': protodyakonovF,
         'rhoDGcm3': rhoDGcm3,
         'rhoSGcm3': rhoSGcm3,
+        'pressEGpa': pressEGpa,
+        'pressE0Gpa': pressE0Gpa,
+        'pressNu': pressNu,
+        'pressMu': pressMu,
       };
 
   factory DeformationRecord.fromJson(Map<String, dynamic> json) => DeformationRecord(
@@ -272,6 +301,10 @@ class DeformationRecord {
         protodyakonovF: (json['protodyakonovF'] as num?)?.toDouble(),
         rhoDGcm3: (json['rhoDGcm3'] as num?)?.toDouble(),
         rhoSGcm3: (json['rhoSGcm3'] as num?)?.toDouble(),
+        pressEGpa: (json['pressEGpa'] as num?)?.toDouble(),
+        pressE0Gpa: (json['pressE0Gpa'] as num?)?.toDouble(),
+        pressNu: (json['pressNu'] as num?)?.toDouble(),
+        pressMu: (json['pressMu'] as num?)?.toDouble(),
       );
 }
 
@@ -318,7 +351,12 @@ class DeformationStorageService {
     sb.write('Деформационные характеристики (ГОСТ 24941-81 / ГОСТ Р 59958-2021)\r\n');
     sb.write('Шифр пробы;${record.cipher.isNotEmpty ? record.cipher : record.id};Дата;${record.date}\r\n');
     sb.write('Скважина;${record.borehole};Интервал;${record.interval};Состояние;${record.condition}\r\n');
-    sb.write('Литотип;${record.lithotype.name};Метод;${record.methodBranch == 0 ? (record.useDualLvdtSensors ? "Инденторы + 2 датчика LVDT" : "Инденторы (ручной)") : "Протодьяконов + пористость"}\r\n');
+    final methodLabel = record.methodBranch == 0
+        ? (record.useDualLvdtSensors ? "Инденторы + 2 датчика LVDT" : "Инденторы (ручной)")
+        : record.methodBranch == 1
+            ? "Протодьяконов + пористость"
+            : "Пресс ГОСТ 28985 (основной)";
+    sb.write('Литотип;${record.lithotype.name};Метод;$methodLabel\r\n');
     sb.write('\r\n');
     sb.write('Модуль упругости E, ГПа;Модуль деформации E0, ГПа;Коэф. Пуассона v;Коэф. поперечной деформации mu;Пористость n, %\r\n');
     sb.write(
@@ -489,7 +527,7 @@ class _DeformationModuleScreenState extends State<DeformationModuleScreen> {
                         ),
                         const SizedBox(height: 6),
                         const Text(
-                          'Расчёт модулей E, E₀ и коэффициентов ν, μ по сферическим инденторам (с поддержкой 2 датчиков LVDT) или по копру Протодьяконова.',
+                          'Расчёт модулей E, E₀ и коэффициентов ν, μ: основной способ — ввод реальных показаний с пресса (ГОСТ 28985), тестовые — сферические инденторы (LVDT) и копёр Протодьяконова.',
                           textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                         ),
@@ -542,17 +580,27 @@ class _DeformationModuleScreenState extends State<DeformationModuleScreen> {
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                     decoration: BoxDecoration(
-                                      color: r.methodBranch == 0 ? const Color(0xFFEFF6FF) : const Color(0xFFFFF7ED),
+                                      color: r.methodBranch == 0
+                                          ? const Color(0xFFEFF6FF)
+                                          : r.methodBranch == 1
+                                              ? const Color(0xFFFFF7ED)
+                                              : const Color(0xFFECFDF5),
                                       borderRadius: BorderRadius.circular(6),
                                     ),
                                     child: Text(
                                       r.methodBranch == 0
                                           ? (r.useDualLvdtSensors ? '2 датчика LVDT' : 'Инденторы')
-                                          : 'Протодьяконов',
+                                          : r.methodBranch == 1
+                                              ? 'Протодьяконов'
+                                              : 'Пресс (осн.)',
                                       style: TextStyle(
                                         fontSize: 10,
                                         fontWeight: FontWeight.bold,
-                                        color: r.methodBranch == 0 ? const Color(0xFF2563EB) : const Color(0xFFEA580C),
+                                        color: r.methodBranch == 0
+                                            ? const Color(0xFF2563EB)
+                                            : r.methodBranch == 1
+                                                ? const Color(0xFFEA580C)
+                                                : const Color(0xFF059669),
                                       ),
                                     ),
                                   ),
@@ -618,6 +666,10 @@ class _DeformationEditorScreenState extends State<DeformationEditorScreen> {
   late TextEditingController _protoFCtrl;
   late TextEditingController _rhoDCtrl;
   late TextEditingController _rhoSCtrl;
+  late TextEditingController _pressECtrl;
+  late TextEditingController _pressE0Ctrl;
+  late TextEditingController _pressNuCtrl;
+  late TextEditingController _pressMuCtrl;
   bool _showLvdtGuide = false;
   bool _manualTwoChannels = false;
 
@@ -643,6 +695,10 @@ class _DeformationEditorScreenState extends State<DeformationEditorScreen> {
     _protoFCtrl = TextEditingController(text: _record.protodyakonovF?.toString() ?? '');
     _rhoDCtrl = TextEditingController(text: _record.rhoDGcm3?.toString() ?? '');
     _rhoSCtrl = TextEditingController(text: _record.rhoSGcm3?.toString() ?? '');
+    _pressECtrl = TextEditingController(text: _record.pressEGpa?.toString() ?? '');
+    _pressE0Ctrl = TextEditingController(text: _record.pressE0Gpa?.toString() ?? '');
+    _pressNuCtrl = TextEditingController(text: _record.pressNu?.toString() ?? '');
+    _pressMuCtrl = TextEditingController(text: _record.pressMu?.toString() ?? '');
   }
 
   @override
@@ -656,6 +712,10 @@ class _DeformationEditorScreenState extends State<DeformationEditorScreen> {
     _protoFCtrl.dispose();
     _rhoDCtrl.dispose();
     _rhoSCtrl.dispose();
+    _pressECtrl.dispose();
+    _pressE0Ctrl.dispose();
+    _pressNuCtrl.dispose();
+    _pressMuCtrl.dispose();
     super.dispose();
   }
 
@@ -675,6 +735,10 @@ class _DeformationEditorScreenState extends State<DeformationEditorScreen> {
     _record.protodyakonovF = _parseOpt(_protoFCtrl.text);
     _record.rhoDGcm3 = _parseOpt(_rhoDCtrl.text);
     _record.rhoSGcm3 = _parseOpt(_rhoSCtrl.text);
+    _record.pressEGpa = _parseOpt(_pressECtrl.text);
+    _record.pressE0Gpa = _parseOpt(_pressE0Ctrl.text);
+    _record.pressNu = _parseOpt(_pressNuCtrl.text);
+    _record.pressMu = _parseOpt(_pressMuCtrl.text);
   }
 
   void _recalcTrialFromChannels(IndentorTrial t) {
@@ -829,16 +893,20 @@ class _DeformationEditorScreenState extends State<DeformationEditorScreen> {
 
           _sectionHeader('2. МЕТОДИКА ИСПЫТАНИЯ'),
           SegmentedButton<int>(
+            showSelectedIcon: false,
+            style: const ButtonStyle(visualDensity: VisualDensity.compact),
             segments: const [
               ButtonSegment<int>(
+                value: 2,
+                label: Text('Пресс (осн.)', style: TextStyle(fontSize: 11.5)),
+              ),
+              ButtonSegment<int>(
                 value: 0,
-                icon: Icon(Icons.radio_button_checked, size: 16),
-                label: Text('Инденторы (ГОСТ)', style: TextStyle(fontSize: 12)),
+                label: Text('Инденторы', style: TextStyle(fontSize: 11.5)),
               ),
               ButtonSegment<int>(
                 value: 1,
-                icon: Icon(Icons.hardware, size: 16),
-                label: Text('Протодьяконов + ρ', style: TextStyle(fontSize: 12)),
+                label: Text('Протодьяконов', style: TextStyle(fontSize: 11.5)),
               ),
             ],
             selected: {_record.methodBranch},
@@ -955,7 +1023,7 @@ class _DeformationEditorScreenState extends State<DeformationEditorScreen> {
               icon: const Icon(Icons.add_circle_outline),
               label: const Text('Добавить параллельный образец серии'),
             ),
-          ] else ...[
+          ] else if (_record.methodBranch == 1) ...[
             Card(
               color: Colors.white,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -1008,6 +1076,85 @@ class _DeformationEditorScreenState extends State<DeformationEditorScreen> {
               ),
             ),
           ],
+
+          if (_record.methodBranch == 2)
+            Card(
+              color: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Основной способ: ввод реальных показаний с пресса (ГОСТ 28985-91). '
+                      'Инденторы, ультразвук и Протодьяконов — тестовые (сравнительные) методы.',
+                      style: TextStyle(fontSize: 11, color: Color(0xFF64748B), height: 1.35),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _pressECtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            onChanged: (_) => setState(() {}),
+                            decoration: const InputDecoration(
+                              labelText: 'E, ГПа',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: _pressE0Ctrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            onChanged: (_) => setState(() {}),
+                            decoration: const InputDecoration(
+                              labelText: 'E₀, ГПа',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _pressNuCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            onChanged: (_) => setState(() {}),
+                            decoration: const InputDecoration(
+                              labelText: 'Коэф. Пуассона ν',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: _pressMuCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            onChanged: (_) => setState(() {}),
+                            decoration: const InputDecoration(
+                              labelText: 'Попереч. деформация μ',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
 
           const SizedBox(height: 16),
 
