@@ -1,9 +1,12 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rockarea/core/api_client.dart';
 import 'package:rockarea/core/auth_service.dart';
+import 'package:rockarea/core/hub_migration.dart';
 import 'package:rockarea/core/hub_service.dart';
+import 'package:rockarea/features/batch_routing/batch_routing_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Сквозной тест хаба: приложение <-> реальный server/rockarea_server.py.
@@ -108,8 +111,8 @@ void main() {
     expect(AuthService.instance.role, UserRole.engineer);
     expect(AuthService.instance.canEditData, isTrue);
 
-    final folder = await HubService.createFolder(name: 'Объект ГИ13', description: 'Лабораторный объект');
-    final batch = await HubService.createBatch(folderId: folder.id, title: 'Партия ТС-16', note: 'Проверка хаба');
+    final folder = await HubService.createFolder(name: 'Объект-1', description: 'Лабораторный объект');
+    final batch = await HubService.createBatch(folderId: folder.id, title: 'Партия-1', note: 'Проверка хаба');
 
     final photoBytes = List<int>.generate(256, (i) => i % 251);
     // Пустая подпись запрещена и в приложении, и на сервере.
@@ -145,9 +148,9 @@ void main() {
     expect(AuthService.instance.canEditData, isFalse);
 
     final folders = await HubService.listFolders();
-    expect(folders.map((f) => f.name), contains('Объект ГИ13'));
+    expect(folders.map((f) => f.name), contains('Объект-1'));
     final batches = await HubService.listBatches(folder.id);
-    expect(batches.map((b) => b.title), contains('Партия ТС-16'));
+    expect(batches.map((b) => b.title), contains('Партия-1'));
     final photos = await HubService.listPhotos(batch.id);
     expect(photos.length, 1);
     expect(photos.first.caption, 'Проба 1, образец 2, общий вид');
@@ -171,5 +174,62 @@ void main() {
     await loginAs('hub_admin', 'secret123');
     await HubService.deletePhoto(updated.first);
     expect(await HubService.listPhotos(batch.id), isEmpty);
+  }, skip: !pythonAvailable ? 'Python не найден в PATH' : null);
+
+  test('миграция локальной партии в хаб: сводная CSV и фото с шифрами, без дублей', () async {
+    final auth = AuthService.instance;
+    await auth.setServerUrl(baseUrl);
+    await auth.register(username: 'mig_admin', password: 'secret123');
+
+    final photoFile = File('${tempDir!.path}${Platform.pathSeparator}sample.jpg');
+    await photoFile.writeAsBytes(List<int>.generate(128, (i) => i));
+
+    final project = BatchRoutingProject(
+      id: 'Партия #1',
+      date: '16.12.2026 10:00',
+      title: 'Партия-1',
+      probes: [
+        ProbeGroup(
+          id: 'p1',
+          code: 'Проба 5',
+          objectName: 'N',
+          wellNo: 'СКВ-1',
+          routes: {TestRouteType.press},
+          samples: [
+            RoutedSample(
+              sampleNo: '1',
+              condition: 'w',
+              pressKind: PressTestKind.compression,
+              photoPath: photoFile.path,
+            ),
+          ],
+        ),
+      ],
+    );
+
+    final folder = await HubService.createFolder(name: 'Папка миграции');
+    final result = await HubMigration.importProjects(folder: folder, projects: [project]);
+    expect(result.importedBatches, 1);
+    expect(result.uploadedPhotos, 1);
+
+    final batches = await HubService.listBatches(folder.id);
+    expect(batches.length, 1);
+    expect(batches.single.sourceProjectId, project.id);
+    expect(batches.single.summaryFileId, isNotEmpty);
+
+    final photos = await HubService.listPhotos(batches.single.id);
+    expect(photos.length, 1);
+    expect(photos.single.cipher, 'N5-1Сw');
+    expect(photos.single.caption, contains('N5-1Сw'));
+
+    final summaryBytes = await HubService.downloadPhoto(batches.single.summaryFileId);
+    expect(utf8.decode(summaryBytes), contains('Проба 5'));
+
+    // Повторный импорт не создаёт дубликатов
+    final second = await HubMigration.importProjects(folder: folder, projects: [project]);
+    expect(second.importedBatches, 0);
+    expect(second.uploadedPhotos, 0);
+    expect(second.skippedPhotos, 1);
+    expect((await HubService.listPhotos(batches.single.id)).length, 1);
   }, skip: !pythonAvailable ? 'Python не найден в PATH' : null);
 }

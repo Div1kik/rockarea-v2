@@ -1,9 +1,11 @@
 import 'dart:math';
 
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'api_client.dart';
 import 'auth_service.dart';
 
-/// Папка хаба (например, «Объект ГИ13», «Партия ТС-16»).
+/// Папка хаба (например, «Объект-1», «Партия-1»).
 class HubFolder {
   final String id;
   String name;
@@ -45,6 +47,11 @@ class HubBatch {
   final int createdAtMs;
   int updatedAtMs;
 
+  /// Связь с локальной партией приложения (если партия импортирована из «Проработки партии»).
+  String sourceProjectId;
+  String summaryFileId;
+  String summaryFileName;
+
   HubBatch({
     required this.id,
     required this.folderId,
@@ -52,6 +59,9 @@ class HubBatch {
     this.note = '',
     int? createdAtMs,
     this.updatedAtMs = 0,
+    this.sourceProjectId = '',
+    this.summaryFileId = '',
+    this.summaryFileName = '',
   }) : createdAtMs = createdAtMs ?? DateTime.now().millisecondsSinceEpoch;
 
   Map<String, dynamic> toJson() => {
@@ -61,6 +71,9 @@ class HubBatch {
         'note': note,
         'createdAtMs': createdAtMs,
         'updatedAtMs': updatedAtMs,
+        'sourceProjectId': sourceProjectId,
+        'summaryFileId': summaryFileId,
+        'summaryFileName': summaryFileName,
       };
 
   factory HubBatch.fromItem(String id, Map<String, dynamic> p) => HubBatch(
@@ -70,6 +83,9 @@ class HubBatch {
         note: p['note'] as String? ?? '',
         createdAtMs: (p['createdAtMs'] as num?)?.toInt(),
         updatedAtMs: (p['updatedAtMs'] as num?)?.toInt() ?? 0,
+        sourceProjectId: p['sourceProjectId'] as String? ?? '',
+        summaryFileId: p['summaryFileId'] as String? ?? '',
+        summaryFileName: p['summaryFileName'] as String? ?? '',
       );
 }
 
@@ -84,6 +100,13 @@ class HubPhoto {
   final String createdAt;
   int updatedAtMs;
 
+  /// Шифр испытания/образца, к которому относится фото (если известно).
+  String cipher;
+
+  /// Ключ источника для миграции локальных фото (probeId/sampleNo),
+  /// чтобы повторный импорт не создавал дубликаты.
+  String sourceKey;
+
   HubPhoto({
     required this.id,
     required this.batchId,
@@ -93,6 +116,8 @@ class HubPhoto {
     this.author = '',
     this.createdAt = '',
     this.updatedAtMs = 0,
+    this.cipher = '',
+    this.sourceKey = '',
   });
 
   Map<String, dynamic> toJson() => {
@@ -104,6 +129,8 @@ class HubPhoto {
         'author': author,
         'createdAt': createdAt,
         'updatedAtMs': updatedAtMs,
+        'cipher': cipher,
+        'sourceKey': sourceKey,
       };
 
   factory HubPhoto.fromItem(String id, Map<String, dynamic> p) => HubPhoto(
@@ -115,7 +142,28 @@ class HubPhoto {
         author: p['author'] as String? ?? '',
         createdAt: p['createdAt'] as String? ?? '',
         updatedAtMs: (p['updatedAtMs'] as num?)?.toInt() ?? 0,
+        cipher: p['cipher'] as String? ?? '',
+        sourceKey: p['sourceKey'] as String? ?? '',
       );
+}
+
+/// Настройки хаба на устройстве (хранятся в SharedPreferences).
+class HubSettings {
+  static const String autoFolderKey = 'rockarea_hub_auto_folder_id';
+
+  static Future<String> getAutoFolderId() async {
+    final prefs = await SharedPreferences.getInstance();
+    return (prefs.getString(autoFolderKey) ?? '').trim();
+  }
+
+  static Future<void> setAutoFolderId(String folderId) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (folderId.trim().isEmpty) {
+      await prefs.remove(autoFolderKey);
+    } else {
+      await prefs.setString(autoFolderKey, folderId.trim());
+    }
+  }
 }
 
 /// Работа с хабом лаборатории на сервере RockArea.
@@ -241,6 +289,10 @@ class HubService {
     return batch;
   }
 
+  static Future<void> updateBatch(HubBatch batch) async {
+    await _putItem(collectionBatches, batch.id, batch.toJson());
+  }
+
   static Future<void> deleteBatch(HubBatch batch) async {
     await _client().delete('/api/collections/$collectionBatches/${Uri.encodeComponent(batch.id)}');
   }
@@ -273,27 +325,38 @@ class HubService {
     return 'image/jpeg';
   }
 
+  /// Загружает произвольный файл в файловое хранилище сервера и возвращает fileId.
+  static Future<String> uploadFileBytes({
+    required List<int> bytes,
+    required String fileName,
+    String? contentType,
+  }) async {
+    if (bytes.isEmpty) {
+      throw const ApiException(400, 'Пустой файл');
+    }
+    final fileId = _newId('img');
+    await _client().putBytes(
+      '/api/files/$fileId',
+      bytes,
+      contentType: contentType ?? _guessContentType(fileName),
+    );
+    return fileId;
+  }
+
   /// Загружает фото в файловое хранилище и создаёт запись с обязательной подписью.
   static Future<HubPhoto> uploadPhoto({
     required HubBatch batch,
     required List<int> bytes,
     required String fileName,
     required String caption,
+    String cipher = '',
+    String sourceKey = '',
   }) async {
     final trimmed = caption.trim();
     if (trimmed.isEmpty) {
       throw const ApiException(400, 'Подпись к фотографии обязательна');
     }
-    if (bytes.isEmpty) {
-      throw const ApiException(400, 'Пустой файл изображения');
-    }
-    final client = _client();
-    final fileId = _newId('img');
-    await client.putBytes(
-      '/api/files/$fileId',
-      bytes,
-      contentType: _guessContentType(fileName),
-    );
+    final fileId = await uploadFileBytes(bytes: bytes, fileName: fileName);
     final now = DateTime.now();
     final stamp =
         '${now.day.toString().padLeft(2, '0')}.${now.month.toString().padLeft(2, '0')}.${now.year} '
@@ -307,6 +370,8 @@ class HubService {
       caption: trimmed,
       author: auth.user?.displayName.isNotEmpty == true ? auth.user!.displayName : (auth.user?.username ?? ''),
       createdAt: stamp,
+      cipher: cipher,
+      sourceKey: sourceKey,
     );
     photo.updatedAtMs = now.millisecondsSinceEpoch;
     await _putItem(collectionPhotos, photo.id, photo.toJson());

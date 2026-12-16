@@ -102,6 +102,30 @@ CREATE TABLE IF NOT EXISTS files (
     size INTEGER NOT NULL,
     created_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS item_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    collection TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    updated_at_ms INTEGER NOT NULL,
+    updated_by INTEGER,
+    server_at INTEGER NOT NULL,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    action TEXT NOT NULL DEFAULT 'put'
+);
+
+CREATE INDEX IF NOT EXISTS idx_history_item ON item_history(collection, item_id);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    username TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at_ms INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -264,12 +288,12 @@ def public_user(row) -> dict:
     }
 
 
-def public_item(row) -> dict:
+def public_item(row, users: dict | None = None) -> dict:
     try:
         payload = json.loads(row["payload"]) if row["payload"] else {}
     except (ValueError, TypeError):
         payload = {}
-    return {
+    item = {
         "id": row["item_id"],
         "payload": payload,
         "updatedAtMs": row["updated_at_ms"],
@@ -278,6 +302,11 @@ def public_item(row) -> dict:
         "updatedBy": row["updated_by"],
         "serverAt": row["server_at"],
     }
+    if users is not None:
+        user = users.get(row["updated_by"])
+        item["updatedByUsername"] = user["username"] if user else None
+        item["updatedByName"] = user["display_name"] if user else None
+    return item
 
 
 def validate_username(username: str) -> str:
@@ -480,6 +509,42 @@ class ServerState:
 
     # --- коллекции ---
 
+    def _users_map(self) -> dict:
+        rows = self.db.query_all("SELECT id, username, display_name FROM users")
+        return {r["id"]: r for r in rows}
+
+    def public_item(self, row) -> dict:
+        return public_item(row, users=self._users_map())
+
+    def item_history(self, collection: str, item_id: str) -> list:
+        validate_collection(collection)
+        rows = self.db.query_all(
+            "SELECT * FROM item_history WHERE collection = ? AND item_id = ? ORDER BY id DESC LIMIT 100",
+            (collection, item_id),
+        )
+        users = self._users_map()
+        out = []
+        for r in rows:
+            try:
+                payload = json.loads(r["payload"]) if r["payload"] else {}
+            except (ValueError, TypeError):
+                payload = {}
+            user = users.get(r["updated_by"])
+            out.append(
+                {
+                    "id": r["id"],
+                    "payload": payload,
+                    "updatedAtMs": r["updated_at_ms"],
+                    "deleted": bool(r["deleted"]),
+                    "updatedBy": r["updated_by"],
+                    "updatedByUsername": user["username"] if user else None,
+                    "updatedByName": user["display_name"] if user else None,
+                    "serverAt": r["server_at"],
+                    "action": r["action"],
+                }
+            )
+        return out
+
     def list_items(self, collection: str, include_deleted: bool = True) -> list:
         validate_collection(collection)
         if include_deleted:
@@ -492,7 +557,8 @@ class ServerState:
                 "SELECT * FROM items WHERE collection = ? AND deleted = 0 ORDER BY item_id",
                 (collection,),
             )
-        return [public_item(r) for r in rows]
+        users = self._users_map()
+        return [public_item(r, users=users) for r in rows]
 
     def get_item(self, collection: str, item_id: str) -> dict:
         validate_collection(collection)
@@ -502,7 +568,7 @@ class ServerState:
         )
         if not row:
             raise ApiError(404, "Объект не найден")
-        return public_item(row)
+        return self.public_item(row)
 
     def put_item(self, actor: dict, collection: str, item_id: str, body: dict) -> dict:
         validate_collection(collection)
@@ -547,9 +613,11 @@ class ServerState:
                 raise ApiError(
                     409,
                     "Конфликт: на сервере более новая версия объекта",
-                    item=public_item(existing),
+                    item=self.public_item(existing),
                 )
             owner_id = existing["owner_id"] if existing and existing["owner_id"] is not None else actor["id"]
+            server_at = now_ms()
+            payload_json = json.dumps(payload, ensure_ascii=False)
             conn.execute(
                 "INSERT INTO items(collection, item_id, payload, owner_id, updated_at_ms, updated_by, server_at, deleted)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
@@ -560,19 +628,24 @@ class ServerState:
                 (
                     collection,
                     item_id,
-                    json.dumps(payload, ensure_ascii=False),
+                    payload_json,
                     owner_id,
                     incoming_ms,
                     actor["id"],
-                    now_ms(),
+                    server_at,
                     deleted,
                 ),
+            )
+            conn.execute(
+                "INSERT INTO item_history(collection, item_id, payload, updated_at_ms, updated_by, server_at, deleted, action)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, 'put')",
+                (collection, item_id, payload_json, incoming_ms, actor["id"], server_at, deleted),
             )
             row = conn.execute(
                 "SELECT * FROM items WHERE collection = ? AND item_id = ?",
                 (collection, item_id),
             ).fetchone()
-        return public_item(row)
+        return self.public_item(row)
 
     def delete_item(self, actor: dict, collection: str, item_id: str) -> dict:
         validate_collection(collection)
@@ -586,16 +659,66 @@ class ServerState:
             if actor["role"] == "engineer" and row["owner_id"] not in (None, actor["id"]):
                 raise ApiError(403, "Инженер может удалять только созданные им записи")
             tombstone_ms = max(now_ms(), int(row["updated_at_ms"]) + 1)
+            server_at = now_ms()
             conn.execute(
                 "UPDATE items SET deleted = 1, updated_at_ms = ?, updated_by = ?, server_at = ?"
                 " WHERE collection = ? AND item_id = ?",
-                (tombstone_ms, actor["id"], now_ms(), collection, item_id),
+                (tombstone_ms, actor["id"], server_at, collection, item_id),
+            )
+            conn.execute(
+                "INSERT INTO item_history(collection, item_id, payload, updated_at_ms, updated_by, server_at, deleted, action)"
+                " VALUES (?, ?, ?, ?, ?, ?, 1, 'delete')",
+                (collection, item_id, row["payload"], tombstone_ms, actor["id"], server_at),
             )
             updated = conn.execute(
                 "SELECT * FROM items WHERE collection = ? AND item_id = ?",
                 (collection, item_id),
             ).fetchone()
-        return public_item(updated)
+        return self.public_item(updated)
+
+    # --- чат сотрудников ---
+
+    def public_chat(self, row) -> dict:
+        return {
+            "id": row["id"],
+            "userId": row["user_id"],
+            "username": row["username"],
+            "displayName": row["display_name"],
+            "text": row["text"],
+            "createdAtMs": row["created_at_ms"],
+            "createdAt": row["created_at"],
+        }
+
+    def post_chat_message(self, actor: dict, text: str) -> dict:
+        text = (text or "").strip()
+        if not text:
+            raise ApiError(400, "Сообщение не может быть пустым")
+        if len(text) > 2000:
+            raise ApiError(400, "Сообщение слишком длинное (максимум 2000 символов)")
+        now = now_ms()
+        display_name = actor.get("displayName") or actor.get("username") or ""
+        with self.db.transaction() as conn:
+            cur = conn.execute(
+                "INSERT INTO chat_messages(user_id, username, display_name, text, created_at_ms, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (actor["id"], actor["username"], display_name, text, now, utc_now_iso()),
+            )
+            msg_id = cur.lastrowid
+            row = conn.execute("SELECT * FROM chat_messages WHERE id = ?", (msg_id,)).fetchone()
+        return self.public_chat(row)
+
+    def list_chat_messages(self, after_id: int = 0, limit: int = 100) -> list:
+        limit = max(1, min(int(limit), 200))
+        rows = self.db.query_all(
+            "SELECT * FROM chat_messages WHERE id > ? ORDER BY id ASC LIMIT ?",
+            (int(after_id), limit),
+        )
+        return [self.public_chat(r) for r in rows]
+
+    def delete_chat_message(self, message_id: int) -> None:
+        affected = self.db.execute("DELETE FROM chat_messages WHERE id = ?", (message_id,))
+        if affected == 0:
+            raise ApiError(404, "Сообщение не найдено")
 
 
     # --- файлы (фотографии хаба) ---
@@ -904,6 +1027,40 @@ class RockAreaHandler(BaseHTTPRequestHandler):
             if method == "DELETE":
                 self.state.delete_user(user, user_id)
                 return 204, None
+
+        # --- чат сотрудников ---
+        if parts == ["api", "chat"]:
+            user, _ = self._auth()
+            if method == "GET":
+                try:
+                    after_id = int(query.get("after", ["0"])[0])
+                except ValueError:
+                    after_id = 0
+                try:
+                    limit = int(query.get("limit", ["100"])[0])
+                except ValueError:
+                    limit = 100
+                return 200, {"messages": self.state.list_chat_messages(after_id=after_id, limit=limit)}
+            if method == "POST":
+                body = self._read_json()
+                msg = self.state.post_chat_message(user, str(body.get("text", "")))
+                return 201, {"message": msg}
+
+        if len(parts) == 3 and parts[:2] == ["api", "chat"] and method == "DELETE":
+            user, _ = self._auth()
+            require_role(user, "admin")
+            try:
+                msg_id = int(parts[2])
+            except ValueError:
+                raise ApiError(400, "Некорректный id сообщения")
+            self.state.delete_chat_message(msg_id)
+            return 204, None
+
+        # --- история изменений объекта ---
+        if len(parts) == 5 and parts[:2] == ["api", "collections"] and parts[4] == "history" and method == "GET":
+            self._auth()
+            items = self.state.item_history(parts[2], parts[3])
+            return 200, {"collection": parts[2], "id": parts[3], "items": items}
 
         # --- files (фотографии хаба) ---
         if method == "GET" and parts == ["api", "files"]:

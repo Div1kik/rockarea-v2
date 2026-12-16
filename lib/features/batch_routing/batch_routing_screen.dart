@@ -15,6 +15,7 @@ import '../deformation/lithotype_db.dart';
 import '../segmentation/vector_polygon_editor.dart';
 import '../../core/auth_service.dart';
 import '../../core/excel_templates.dart';
+import '../../core/test_cipher.dart';
 
 enum TestRouteType {
   moisture,
@@ -25,6 +26,8 @@ enum TestRouteType {
   protodyakonov,
   shearCompression,
   triaxialCompression,
+  shearAlong,
+  deformation,
 }
 
 enum BatchExportSection {
@@ -149,6 +152,14 @@ class RoutedSample {
   // Shear with compression (GOST 21153.5-88)
   double? shearAngleDeg;
   double? shearLoadKn;
+  // Shear along saw cut / natural fracture
+  String shearCutKind; // 'saw' — по распилу, 'fracture' — по трещине
+  double? shearCutNormalLoadKn;
+  double? shearCutLoadKn;
+  // Deformation characteristics (E, E0, nu)
+  double? deformationE;
+  double? deformationE0;
+  double? deformationNu;
   // Triaxial compression (GOST 21153.3-85)
   double? triaxialLateralLoadKn;
   double? triaxialVerticalLoadKn;
@@ -175,6 +186,12 @@ class RoutedSample {
     this.pressKind = PressTestKind.compression,
     this.shearAngleDeg,
     this.shearLoadKn,
+    this.shearCutKind = 'saw',
+    this.shearCutNormalLoadKn,
+    this.shearCutLoadKn,
+    this.deformationE,
+    this.deformationE0,
+    this.deformationNu,
     this.triaxialLateralLoadKn,
     this.triaxialVerticalLoadKn,
     this.tpUs,
@@ -289,6 +306,12 @@ class RoutedSample {
         'pressKind': pressKind.name,
         'shearAngleDeg': shearAngleDeg,
         'shearLoadKn': shearLoadKn,
+        'shearCutKind': shearCutKind,
+        'shearCutNormalLoadKn': shearCutNormalLoadKn,
+        'shearCutLoadKn': shearCutLoadKn,
+        'deformationE': deformationE,
+        'deformationE0': deformationE0,
+        'deformationNu': deformationNu,
         'triaxialLateralLoadKn': triaxialLateralLoadKn,
         'triaxialVerticalLoadKn': triaxialVerticalLoadKn,
         'tpUs': tpUs,
@@ -321,6 +344,12 @@ class RoutedSample {
       pressKind: parsedKind,
       shearAngleDeg: (json['shearAngleDeg'] as num?)?.toDouble(),
       shearLoadKn: (json['shearLoadKn'] as num?)?.toDouble(),
+      shearCutKind: json['shearCutKind'] as String? ?? 'saw',
+      shearCutNormalLoadKn: (json['shearCutNormalLoadKn'] as num?)?.toDouble(),
+      shearCutLoadKn: (json['shearCutLoadKn'] as num?)?.toDouble(),
+      deformationE: (json['deformationE'] as num?)?.toDouble(),
+      deformationE0: (json['deformationE0'] as num?)?.toDouble(),
+      deformationNu: (json['deformationNu'] as num?)?.toDouble(),
       triaxialLateralLoadKn: (json['triaxialLateralLoadKn'] as num?)?.toDouble(),
       triaxialVerticalLoadKn: (json['triaxialVerticalLoadKn'] as num?)?.toDouble(),
       tpUs: (json['tpUs'] as num?)?.toDouble(),
@@ -343,8 +372,8 @@ class ProbeGroup {
   String? photoPath;
 
   // Паспортные данные пробы для выгрузки по шаблонам Excel.
-  String objectName; // Объект (например, ГИ13)
-  String wellNo; // № скважины (например, GT-010)
+  String objectName; // Объект (например, Объект-1)
+  String wellNo; // № скважины (например, СКВ-1)
   double? intervalFrom; // Интервал, от (м)
   double? intervalTo; // Интервал, до (м)
   String seriesCode; // Код/номер серии испытаний (срез, трёхосное)
@@ -1176,6 +1205,10 @@ class BatchRoutingStorage {
     String? filePrefix,
   }) => exportProjectsCsv(context: context, projects: [project], sections: sections, pressKinds: pressKinds, filePrefix: filePrefix);
 
+  /// Текст сводной CSV по партиям (используется при экспорте и миграции в хаб).
+  static String buildSummaryCsvText(List<BatchRoutingProject> projects, {String operatorName = ''}) =>
+      _buildCsvForProjects(projects, operatorName);
+
   static Future<void> exportDesktopJson({
     required BuildContext context,
     required BatchRoutingProject project,
@@ -1601,6 +1634,11 @@ class BatchRoutingStorage {
       'dustHeightMm',
       'intervalFrom',
       'intervalTo',
+      'shearCutNormalLoadKn',
+      'shearCutLoadKn',
+      'deformationE',
+      'deformationE0',
+      'deformationNu',
     };
     if (doubleKeys.contains(key)) {
       final cleaned = value.replaceAll(',', '.');
@@ -3284,7 +3322,21 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
         return 'Срез + сжатие';
       case TestRouteType.triaxialCompression:
         return 'Трёхосное сжатие';
+      case TestRouteType.shearAlong:
+        return 'Сдвиг (распил/трещина)';
+      case TestRouteType.deformation:
+        return 'Деформационные характеристики';
     }
+  }
+
+  String _sampleCipher(ProbeGroup probe, RoutedSample s, TestRouteType route) {
+    return TestCipher.sampleCipher(
+      objectName: probe.objectName,
+      probeCode: probe.code,
+      sampleNo: s.sampleNo,
+      testCode: TestCipher.routeCode(route, pressKind: s.pressKind),
+      condition: s.condition,
+    );
   }
 
   String _pressKindLabel(PressTestKind k) {
@@ -4144,7 +4196,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                 _probeMetaTextField(
                   key: ValueKey('probe_obj_${probe.id}'),
                   label: 'Объект',
-                  hint: 'ГИ13',
+                  hint: 'Объект-1',
                   width: 96,
                   initialValue: probe.objectName,
                   onChanged: (v) {
@@ -4155,7 +4207,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                 _probeMetaTextField(
                   key: ValueKey('probe_well_${probe.id}'),
                   label: '№ скважины',
-                  hint: 'GT-010',
+                  hint: 'СКВ-1',
                   width: 104,
                   initialValue: probe.wellNo,
                   onChanged: (v) {
@@ -4205,6 +4257,8 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
                 _routeChip(probe, TestRouteType.protodyakonov, 'Протодьяконов'),
                 _routeChip(probe, TestRouteType.shearCompression, 'Срез+сжатие'),
                 _routeChip(probe, TestRouteType.triaxialCompression, 'Трёхосное'),
+                _routeChip(probe, TestRouteType.shearAlong, 'Сдвиг (распил/трещина)'),
+                _routeChip(probe, TestRouteType.deformation, 'Деформации (E, E0, ν)'),
               ],
             ),
             if (probe.routes.contains(TestRouteType.press)) ...[
@@ -4649,6 +4703,8 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
     final protoProbes = _project.probesWithRoute(TestRouteType.protodyakonov);
     final shearProbes = _project.probesWithRoute(TestRouteType.shearCompression);
     final triaxialProbes = _project.probesWithRoute(TestRouteType.triaxialCompression);
+    final shearAlongProbes = _project.probesWithRoute(TestRouteType.shearAlong);
+    final deformationProbes = _project.probesWithRoute(TestRouteType.deformation);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 28),
@@ -4717,8 +4773,26 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             for (final probe in triaxialProbes)
               for (final s in probe.samples) _buildTriaxialRow(probe, s),
           ]),
+          const SizedBox(height: 10),
         ],
-        if (pressProbes.isEmpty && usProbes.isEmpty && protoProbes.isEmpty && shearProbes.isEmpty && triaxialProbes.isEmpty)
+        if (shearAlongProbes.isNotEmpty) ...[
+          const Text('СДВИГ ПО РАСПИЛУ / ПО ТРЕЩИНЕ (ГОСТ 21153.5-88)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFFB45309))),
+          const SizedBox(height: 4),
+          _responsiveRows([
+            for (final probe in shearAlongProbes)
+              for (final s in probe.samples) _buildShearAlongRow(probe, s),
+          ]),
+          const SizedBox(height: 10),
+        ],
+        if (deformationProbes.isNotEmpty) ...[
+          const Text('ДЕФОРМАЦИОННЫЕ ХАРАКТЕРИСТИКИ (E, E0, ν)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0E7490))),
+          const SizedBox(height: 4),
+          _responsiveRows([
+            for (final probe in deformationProbes)
+              for (final s in probe.samples) _buildDeformationRow(probe, s),
+          ]),
+        ],
+        if (pressProbes.isEmpty && usProbes.isEmpty && protoProbes.isEmpty && shearProbes.isEmpty && triaxialProbes.isEmpty && shearAlongProbes.isEmpty && deformationProbes.isEmpty)
           const Padding(
             padding: EdgeInsets.all(24),
             child: Text(
@@ -4768,14 +4842,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Row(
           children: [
-            SizedBox(
-              width: 84,
-              child: Text(
-                '${probe.code.isNotEmpty ? probe.code : "-"} #${s.sampleNo}',
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-              ),
-            ),
+            _rowLabel(probe, s, _sampleCipher(probe, s, TestRouteType.press)),
             _photoIconButton(
               hasPhoto: s.photoPath != null && s.photoPath!.isNotEmpty,
               onTake: () => _captureSamplePhoto(probe, s),
@@ -4846,7 +4913,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Row(
           children: [
-            SizedBox(width: 84, child: Text('${probe.code.isNotEmpty ? probe.code : "-"} #${s.sampleNo}', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+            _rowLabel(probe, s, _sampleCipher(probe, s, TestRouteType.shearCompression)),
             _photoIconButton(
               hasPhoto: s.photoPath != null && s.photoPath!.isNotEmpty,
               onTake: () => _captureSamplePhoto(probe, s),
@@ -4870,7 +4937,7 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Row(
           children: [
-            SizedBox(width: 84, child: Text('${probe.code.isNotEmpty ? probe.code : "-"} #${s.sampleNo}', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+            _rowLabel(probe, s, _sampleCipher(probe, s, TestRouteType.triaxialCompression)),
             _photoIconButton(
               hasPhoto: s.photoPath != null && s.photoPath!.isNotEmpty,
               onTake: () => _captureSamplePhoto(probe, s),
@@ -4880,6 +4947,133 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             Expanded(child: _smallDoubleField('\u0411\u043e\u043a\u043e\u0432\u0430\u044f, \u043a\u041d', s.triaxialLateralLoadKn, (v) { _mutateAndAutoSave(() { s.triaxialLateralLoadKn = v; s.touchTimestamp(); }); })),
             const SizedBox(width: 6),
             Expanded(child: _smallDoubleField('Вертикальная, кН', s.triaxialVerticalLoadKn, (v) { _mutateAndAutoSave(() { s.triaxialVerticalLoadKn = v; s.touchTimestamp(); }); })),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _rowLabel(ProbeGroup probe, RoutedSample s, String cipher) {
+    return SizedBox(
+      width: 96,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '${probe.code.isNotEmpty ? probe.code : "-"} #${s.sampleNo}',
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+          ),
+          Text(
+            cipher,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 8.5, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildShearAlongRow(ProbeGroup probe, RoutedSample s) {
+    return Card(
+      color: Colors.white,
+      margin: const EdgeInsets.only(bottom: 5),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(
+          children: [
+            _rowLabel(probe, s, _sampleCipher(probe, s, TestRouteType.shearAlong)),
+            _photoIconButton(
+              hasPhoto: s.photoPath != null && s.photoPath!.isNotEmpty,
+              onTake: () => _captureSamplePhoto(probe, s),
+              onView: () => _showPhoto(s.photoPath!, _samplePhotoCode(probe, s)),
+            ),
+            const SizedBox(width: 4),
+            InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: () => _mutateAndAutoSave(() {
+                s.shearCutKind = s.shearCutKind == 'saw' ? 'fracture' : 'saw';
+                s.touchTimestamp();
+              }),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                decoration: BoxDecoration(
+                  border: Border.all(color: const Color(0xFFCBD5E1)),
+                  borderRadius: BorderRadius.circular(6),
+                  color: s.shearCutKind == 'saw' ? const Color(0xFFFFF7ED) : const Color(0xFFF1F5F9),
+                ),
+                child: Text(
+                  s.shearCutKind == 'saw' ? 'Распил' : 'Трещина',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _smallDoubleField('σ норм., кН', s.shearCutNormalLoadKn, (v) {
+                _mutateAndAutoSave(() {
+                  s.shearCutNormalLoadKn = v;
+                  s.touchTimestamp();
+                });
+              }),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _smallDoubleField('Сдвиг, кН', s.shearCutLoadKn, (v) {
+                _mutateAndAutoSave(() {
+                  s.shearCutLoadKn = v;
+                  s.touchTimestamp();
+                });
+              }),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDeformationRow(ProbeGroup probe, RoutedSample s) {
+    return Card(
+      color: Colors.white,
+      margin: const EdgeInsets.only(bottom: 5),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(
+          children: [
+            _rowLabel(probe, s, _sampleCipher(probe, s, TestRouteType.deformation)),
+            _photoIconButton(
+              hasPhoto: s.photoPath != null && s.photoPath!.isNotEmpty,
+              onTake: () => _captureSamplePhoto(probe, s),
+              onView: () => _showPhoto(s.photoPath!, _samplePhotoCode(probe, s)),
+            ),
+            const SizedBox(width: 4),
+            Expanded(
+              child: _smallDoubleField('E, ГПа', s.deformationE, (v) {
+                _mutateAndAutoSave(() {
+                  s.deformationE = v;
+                  s.touchTimestamp();
+                });
+              }),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _smallDoubleField('E0, ГПа', s.deformationE0, (v) {
+                _mutateAndAutoSave(() {
+                  s.deformationE0 = v;
+                  s.touchTimestamp();
+                });
+              }),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _smallDoubleField('ν', s.deformationNu, (v) {
+                _mutateAndAutoSave(() {
+                  s.deformationNu = v;
+                  s.touchTimestamp();
+                });
+              }),
+            ),
           ],
         ),
       ),

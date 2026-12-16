@@ -7,8 +7,10 @@ import 'package:image_picker/image_picker.dart';
 import 'core/auth_service.dart';
 import 'features/account/account_screen.dart';
 import 'features/archive/archive_screen.dart';
+import 'features/auth/startup_gate.dart';
 import 'features/batch_routing/batch_routing_screen.dart';
 import 'features/calculator/circle_calculator_screen.dart';
+import 'features/chat/chat_screen.dart';
 import 'features/deformation/deformation_screen.dart';
 import 'features/protodyakonov/protodyakonov_screen.dart';
 import 'features/segmentation/vector_polygon_editor.dart';
@@ -66,7 +68,7 @@ class RockAreaApp extends StatelessWidget {
           ),
         );
       },
-      home: const MainMenuScreen(),
+      home: const StartupGate(),
     );
   }
 }
@@ -149,7 +151,36 @@ class MainMenuScreen extends StatelessWidget {
     final isDesktop = !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
     final bool compact = MediaQuery.sizeOf(context).width < 600;
 
-    final List<Widget> modules = [
+    final List<Widget> primaryModules = [
+      _ModuleCard(
+        title: 'Проработка партии',
+        subtitle: 'Пробы и число образцов, маршрут по испытаниям, сводная таблица и выгрузка по шаблонам',
+        icon: Icons.account_tree_outlined,
+        accent: const Color(0xFF059669),
+        tint: const Color(0xFFECFDF5),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const BatchRoutingModuleScreen()),
+          );
+        },
+      ),
+      _ModuleCard(
+        title: 'Хаб лаборатории',
+        subtitle: 'Папки, партии и фотографии с подписями; импорт локальных партий',
+        icon: Icons.photo_library_outlined,
+        accent: const Color(0xFF7C3AED),
+        tint: const Color(0xFFF5F3FF),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const HubScreen()),
+          );
+        },
+      ),
+    ];
+
+    final List<Widget> testModules = [
       _ModuleCard(
         title: 'Планиметрия и нагрузка (ГОСТ)',
         subtitle: 'Съёмка на А4, оконтуривание керна, площади и σр / Rc',
@@ -197,35 +228,9 @@ class MainMenuScreen extends StatelessWidget {
           );
         },
       ),
-      _ModuleCard(
-        title: 'Проработка партии',
-        subtitle: 'Пробы и число образцов, маршрут по испытаниям, сводная таблица и пакет для ПК',
-        icon: Icons.account_tree_outlined,
-        accent: const Color(0xFF059669),
-        tint: const Color(0xFFECFDF5),
-        onTap: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => const BatchRoutingModuleScreen()),
-          );
-        },
-      ),
-      _ModuleCard(
-        title: 'Хаб лаборатории',
-        subtitle: 'Папки, партии и фотографии с подписями — обмен через сервер',
-        icon: Icons.photo_library_outlined,
-        accent: const Color(0xFF7C3AED),
-        tint: const Color(0xFFF5F3FF),
-        onTap: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => const HubScreen()),
-          );
-        },
-      ),
       const _ModuleCard(
-        title: 'Точечная нагрузка (Франклин / Is)',
-        subtitle: 'Модуль в разработке для следующих обновлений',
+        title: 'Закладочные смеси',
+        subtitle: 'Модуль в разработке — появится в следующих обновлениях',
         icon: Icons.science_outlined,
         accent: Color(0xFF94A3B8),
         tint: Color(0xFFE2E8F0),
@@ -238,6 +243,16 @@ class MainMenuScreen extends StatelessWidget {
         title: const Text('ROCKAREA LAB'),
         centerTitle: !isDesktop,
         actions: [
+          IconButton(
+            icon: const Icon(Icons.forum_outlined, color: Color(0xFF7C3AED)),
+            tooltip: 'Чат сотрудников',
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const ChatScreen()),
+              );
+            },
+          ),
           AnimatedBuilder(
             animation: AuthService.instance,
             builder: (context, _) {
@@ -309,21 +324,32 @@ class MainMenuScreen extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  LayoutBuilder(
-                    builder: (context, grid) {
-                      const double gap = 14.0;
-                      final int columns = grid.maxWidth >= 1000 ? 3 : (grid.maxWidth >= 620 ? 2 : 1);
-                      final double cardWidth = (grid.maxWidth - gap * (columns - 1)) / columns;
-                      return Wrap(
-                        spacing: gap,
-                        runSpacing: gap,
-                        alignment: WrapAlignment.center,
-                        children: [
-                          for (final card in modules)
-                            SizedBox(width: cardWidth, child: card),
-                        ],
-                      );
-                    },
+                  _ResponsiveModuleGrid(modules: primaryModules),
+                  const SizedBox(height: 18),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: ExpansionTile(
+                      key: const PageStorageKey<String>('test_modules_section'),
+                      tilePadding: const EdgeInsets.symmetric(horizontal: 16),
+                      childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                      leading: const Icon(Icons.science_outlined, color: Color(0xFF2563EB)),
+                      title: const Text(
+                        'Модули испытаний',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
+                      ),
+                      subtitle: Text(
+                        'Планиметрия, деформации, прочность и др. (${testModules.length})',
+                        style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                      ),
+                      children: [
+                        _ResponsiveModuleGrid(modules: testModules),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -331,6 +357,30 @@ class MainMenuScreen extends StatelessWidget {
           );
         },
       ),
+    );
+  }
+}
+
+class _ResponsiveModuleGrid extends StatelessWidget {
+  final List<Widget> modules;
+  const _ResponsiveModuleGrid({required this.modules});
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, grid) {
+        const double gap = 14.0;
+        final int columns = grid.maxWidth >= 1000 ? 3 : (grid.maxWidth >= 620 ? 2 : 1);
+        final double cardWidth = (grid.maxWidth - gap * (columns - 1)) / columns;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          alignment: WrapAlignment.center,
+          children: [
+            for (final card in modules) SizedBox(width: cardWidth, child: card),
+          ],
+        );
+      },
     );
   }
 }

@@ -418,6 +418,85 @@ class ServerTestCase(unittest.TestCase):
         status, _, _ = self.request_raw("GET", "/api/files/photo1", token=eng_token)
         self.assertEqual(status, 404)
 
+    def test_history_and_author_metadata(self):
+        self.bootstrap()
+        eng_token, eng_id = self.create_engineer("hist_eng")
+        # создать и дважды обновить
+        self.request(
+            "PUT", "/api/collections/batch_projects/h1",
+            {"payload": {"id": "h1", "title": "v1"}, "updatedAtMs": 1000}, token=eng_token,
+        )
+        self.request(
+            "PUT", "/api/collections/batch_projects/h1",
+            {"payload": {"id": "h1", "title": "v2"}, "updatedAtMs": 2000}, token=self.admin_token,
+        )
+        status, data = self.request("GET", "/api/collections/batch_projects/h1", token=eng_token)
+        self.assertEqual(status, 200)
+        item = data["item"]
+        self.assertEqual(item["updatedBy"], self.admin_user["id"])
+        self.assertEqual(item["updatedByUsername"], "admin1")
+        self.assertEqual(item["updatedByName"], "Администратор")
+
+        status, data = self.request("GET", "/api/collections/batch_projects/h1/history", token=eng_token)
+        self.assertEqual(status, 200)
+        hist = data["items"]
+        self.assertEqual(len(hist), 2)
+        self.assertEqual(hist[0]["payload"]["title"], "v2")
+        self.assertEqual(hist[0]["updatedByUsername"], "admin1")
+        self.assertEqual(hist[1]["payload"]["title"], "v1")
+        self.assertEqual(hist[1]["updatedBy"], eng_id)
+        self.assertEqual(hist[1]["updatedByUsername"], "hist_eng")
+
+        # удаление добавляет запись в историю
+        self.request("DELETE", "/api/collections/batch_projects/h1", token=self.admin_token)
+        status, data = self.request("GET", "/api/collections/batch_projects/h1/history", token=eng_token)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(data["items"]), 3)
+        self.assertEqual(data["items"][0]["action"], "delete")
+        self.assertTrue(data["items"][0]["deleted"])
+
+    def test_chat_messages(self):
+        self.bootstrap()
+        viewer_token, viewer = self.register("chat_viewer", display_name="Наблюдатель Чат")
+        eng_token, _ = self.create_engineer("chat_eng")
+
+        # пустое сообщение отклоняется
+        status, _ = self.request("POST", "/api/chat", {"text": "   "}, token=viewer_token)
+        self.assertEqual(status, 400)
+        # наблюдатель тоже может писать в чат
+        status, data = self.request("POST", "/api/chat", {"text": "Привет, коллеги!"}, token=viewer_token)
+        self.assertEqual(status, 201)
+        self.assertEqual(data["message"]["displayName"], "Наблюдатель Чат")
+        self.assertEqual(data["message"]["username"], "chat_viewer")
+        status, data2 = self.request("POST", "/api/chat", {"text": "На связи"}, token=eng_token)
+        self.assertEqual(status, 201)
+
+        status, data = self.request("GET", "/api/chat", token=viewer_token)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(data["messages"]), 2)
+        self.assertEqual(data["messages"][0]["text"], "Привет, коллеги!")
+        self.assertEqual(data["messages"][1]["text"], "На связи")
+        first_id = data["messages"][0]["id"]
+
+        # выборка только новых сообщений
+        status, data = self.request("GET", f"/api/chat?after={first_id}", token=viewer_token)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(data["messages"]), 1)
+        self.assertEqual(data["messages"][0]["text"], "На связи")
+
+        # без авторизации нельзя
+        status, _ = self.request("GET", "/api/chat")
+        self.assertEqual(status, 401)
+
+        # удаление сообщения — только администратор
+        msg_id = data["messages"][0]["id"]
+        status, _ = self.request("DELETE", f"/api/chat/{msg_id}", token=eng_token)
+        self.assertEqual(status, 403)
+        status, _ = self.request("DELETE", f"/api/chat/{msg_id}", token=self.admin_token)
+        self.assertEqual(status, 204)
+        status, data = self.request("GET", "/api/chat", token=viewer_token)
+        self.assertEqual(len(data["messages"]), 1)
+
     def test_cors_preflight(self):
         req = urllib.request.Request(
             f"http://127.0.0.1:{self.port}/api/auth/login", method="OPTIONS"

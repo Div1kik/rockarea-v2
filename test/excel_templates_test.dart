@@ -100,8 +100,8 @@ BatchRoutingProject _sampleProject() {
         code: 'Проба 1',
         condition: 'd',
         plannedCount: samples.length,
-        objectName: 'ГИ13',
-        wellNo: 'GT-010',
+        objectName: 'ОБЪЕКТ-1',
+        wellNo: 'СКВ-1',
         intervalFrom: 1.5,
         intervalTo: 2.1,
         routes: TestRouteType.values.toSet(),
@@ -156,8 +156,8 @@ void main() {
     expect(_cellText(sheet, 10, 0), 'Среднее значение влажности по пробе, %');
 
     // Данные: 2 образца с массой до/после
-    expect(_cellText(sheet, 1, 2), 'ГИ13');
-    expect(_cellText(sheet, 3, 2), 'GT-010');
+    expect(_cellText(sheet, 1, 2), 'ОБЪЕКТ-1');
+    expect(_cellText(sheet, 3, 2), 'СКВ-1');
     expect(double.parse(_cellText(sheet, 7, 2)!), 520.0);
     expect(double.parse(_cellText(sheet, 8, 2)!), 500.0);
     expect(_cellText(sheet, 9, 2), '(H3-I3)/I3*100');
