@@ -119,4 +119,102 @@ class ApiClient {
       request('PATCH', path, body: body);
 
   Future<Map<String, dynamic>> delete(String path) => request('DELETE', path);
+
+  /// Скачивает бинарные данные (например, фото хаба).
+  Future<List<int>> getBytes(String path, {Duration timeout = const Duration(seconds: 30)}) async {
+    if (baseUrl.isEmpty) {
+      throw const ApiException(0, 'Не указан адрес сервера');
+    }
+    final uri = Uri.parse('$baseUrl$path');
+    final client = HttpClient()..connectionTimeout = timeout;
+    try {
+      final request = await client.openUrl('GET', uri).timeout(timeout);
+      request.headers.set(HttpHeaders.acceptHeader, '*/*');
+      if (token != null && token!.isNotEmpty) {
+        request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      }
+      final response = await request.close().timeout(timeout);
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in response.timeout(timeout)) {
+        builder.add(chunk);
+      }
+      final bytes = builder.takeBytes();
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        String message = 'Ошибка сервера (HTTP ${response.statusCode})';
+        try {
+          final decoded = jsonDecode(utf8.decode(bytes));
+          if (decoded is Map<String, dynamic> && decoded['error'] is String) {
+            message = decoded['error'] as String;
+          }
+        } catch (_) {
+          // тело не JSON
+        }
+        throw ApiException(response.statusCode, message);
+      }
+      return bytes;
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(0, 'Сервер не отвечает (превышено время ожидания)');
+    } on SocketException catch (e) {
+      throw ApiException(0, 'Нет связи с сервером: ${e.message}');
+    } on HttpException catch (e) {
+      throw ApiException(0, 'Ошибка HTTP: ${e.message}');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Загружает бинарные данные (например, фото хаба) методом PUT.
+  Future<Map<String, dynamic>> putBytes(
+    String path,
+    List<int> bytes, {
+    String contentType = 'application/octet-stream',
+    Duration timeout = const Duration(seconds: 60),
+  }) async {
+    if (baseUrl.isEmpty) {
+      throw const ApiException(0, 'Не указан адрес сервера');
+    }
+    final uri = Uri.parse('$baseUrl$path');
+    final client = HttpClient()..connectionTimeout = timeout;
+    try {
+      final request = await client.openUrl('PUT', uri).timeout(timeout);
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      if (token != null && token!.isNotEmpty) {
+        request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      }
+      request.headers.set(HttpHeaders.contentTypeHeader, contentType);
+      request.contentLength = bytes.length;
+      request.add(bytes);
+      final response = await request.close().timeout(timeout);
+      final text = await utf8.decodeStream(response).timeout(timeout);
+      Map<String, dynamic>? data;
+      if (text.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(text);
+          if (decoded is Map<String, dynamic>) data = decoded;
+        } on FormatException {
+          data = null;
+        }
+      }
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        final serverMessage = data?['error'];
+        final message = serverMessage is String && serverMessage.isNotEmpty
+            ? serverMessage
+            : 'Ошибка сервера (HTTP ${response.statusCode})';
+        throw ApiException(response.statusCode, message, body: data);
+      }
+      return data ?? <String, dynamic>{};
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(0, 'Сервер не отвечает (превышено время ожидания)');
+    } on SocketException catch (e) {
+      throw ApiException(0, 'Нет связи с сервером: ${e.message}');
+    } on HttpException catch (e) {
+      throw ApiException(0, 'Ошибка HTTP: ${e.message}');
+    } finally {
+      client.close(force: true);
+    }
+  }
 }

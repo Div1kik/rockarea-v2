@@ -39,7 +39,7 @@ SERVER_VERSION = "0.1.0"
 
 ROLES = ("viewer", "engineer", "admin")
 ROLE_SET = set(ROLES)
-COLLECTIONS = ("batch_projects", "test_records")
+COLLECTIONS = ("batch_projects", "test_records", "hub_folders", "hub_batches", "hub_photos")
 
 ROLE_LABELS = {
     "viewer": "наблюдатель",
@@ -56,6 +56,8 @@ ITEM_ID_MAX_LEN = 200
 PBKDF2_ITERATIONS = 210_000
 TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60  # 30 дней
 MAX_BODY_BYTES = 5 * 1024 * 1024  # 5 МБ
+MAX_FILE_BYTES = 25 * 1024 * 1024  # 25 МБ на файл (фото из хаба)
+FILE_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
 
 LOGIN_MAX_FAILS = 8
 LOGIN_WINDOW_SECONDS = 120
@@ -92,6 +94,14 @@ CREATE TABLE IF NOT EXISTS items (
 
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_items_collection ON items(collection);
+
+CREATE TABLE IF NOT EXISTS files (
+    file_id TEXT PRIMARY KEY,
+    owner_id INTEGER,
+    content_type TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
 """
 
 
@@ -152,6 +162,15 @@ class ApiError(Exception):
         self.extra = extra
 
 
+class RawResponse:
+    """Бинарный ответ (файл), отправляется без JSON-обёртки."""
+
+    def __init__(self, status: int, data: bytes, content_type: str):
+        self.status = status
+        self.data = data
+        self.content_type = content_type
+
+
 # ---------------------------------------------------------------------------
 # База данных
 # ---------------------------------------------------------------------------
@@ -163,6 +182,8 @@ class Database:
         parent = os.path.dirname(os.path.abspath(path))
         if parent:
             os.makedirs(parent, exist_ok=True)
+        self.files_dir = os.path.join(parent or ".", "files")
+        os.makedirs(self.files_dir, exist_ok=True)
         self._lock = threading.RLock()
         with self._connect() as conn:
             conn.executescript(SCHEMA)
@@ -490,6 +511,22 @@ class ServerState:
         payload = body.get("payload")
         if not isinstance(payload, dict):
             raise ApiError(400, "Поле payload должно быть JSON-объектом")
+        if collection == "hub_photos":
+            caption = payload.get("caption")
+            if not isinstance(caption, str) or not caption.strip():
+                raise ApiError(400, "Фотография в хабе должна иметь подпись (caption)")
+            if not payload.get("fileId"):
+                raise ApiError(400, "Не указан fileId фотографии")
+        if collection == "hub_folders":
+            name = payload.get("name")
+            if not isinstance(name, str) or not name.strip():
+                raise ApiError(400, "У папки должно быть название (name)")
+        if collection == "hub_batches":
+            title = payload.get("title")
+            if not isinstance(title, str) or not title.strip():
+                raise ApiError(400, "У партии должно быть название (title)")
+            if not payload.get("folderId"):
+                raise ApiError(400, "Не указан folderId партии")
         deleted = 1 if bool(body.get("deleted", False)) else 0
         incoming_ms = body.get("updatedAtMs")
         if incoming_ms is None:
@@ -561,6 +598,73 @@ class ServerState:
         return public_item(updated)
 
 
+    # --- файлы (фотографии хаба) ---
+
+    def public_file(self, row) -> dict:
+        return {
+            "id": row["file_id"],
+            "ownerId": row["owner_id"],
+            "contentType": row["content_type"],
+            "size": row["size"],
+            "createdAt": row["created_at"],
+        }
+
+    def _file_path(self, file_id: str) -> str:
+        if not FILE_ID_RE.match(file_id or ""):
+            raise ApiError(400, "Некорректный идентификатор файла")
+        return os.path.join(self.db.files_dir, file_id)
+
+    def put_file(self, actor: dict, file_id: str, data: bytes, content_type: str) -> dict:
+        path = self._file_path(file_id)
+        if not data:
+            raise ApiError(400, "Пустой файл")
+        if len(data) > MAX_FILE_BYTES:
+            raise ApiError(413, "Файл слишком большой")
+        ctype = (content_type or "application/octet-stream").split(";")[0].strip() or "application/octet-stream"
+        tmp_path = path + ".tmp"
+        with open(tmp_path, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp_path, path)
+        with self.db.transaction() as conn:
+            existing = conn.execute("SELECT * FROM files WHERE file_id = ?", (file_id,)).fetchone()
+            owner_id = existing["owner_id"] if existing and existing["owner_id"] is not None else actor["id"]
+            conn.execute(
+                "INSERT INTO files(file_id, owner_id, content_type, size, created_at)"
+                " VALUES (?, ?, ?, ?, ?)"
+                " ON CONFLICT(file_id) DO UPDATE SET"
+                " content_type = excluded.content_type, size = excluded.size, created_at = excluded.created_at",
+                (file_id, owner_id, ctype, len(data), now_ms()),
+            )
+            row = conn.execute("SELECT * FROM files WHERE file_id = ?", (file_id,)).fetchone()
+        return self.public_file(row)
+
+    def read_file(self, file_id: str) -> tuple:
+        path = self._file_path(file_id)
+        row = self.db.query_one("SELECT * FROM files WHERE file_id = ?", (file_id,))
+        if not row or not os.path.exists(path):
+            raise ApiError(404, "Файл не найден")
+        with open(path, "rb") as fh:
+            data = fh.read()
+        return self.public_file(row), data
+
+    def delete_file(self, actor: dict, file_id: str) -> None:
+        path = self._file_path(file_id)
+        row = self.db.query_one("SELECT * FROM files WHERE file_id = ?", (file_id,))
+        if not row:
+            raise ApiError(404, "Файл не найден")
+        if actor["role"] == "engineer" and row["owner_id"] not in (None, actor["id"]):
+            raise ApiError(403, "Инженер может удалять только загруженные им файлы")
+        self.db.execute("DELETE FROM files WHERE file_id = ?", (file_id,))
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+    def list_files(self) -> list:
+        rows = self.db.query_all("SELECT * FROM files ORDER BY created_at DESC")
+        return [self.public_file(r) for r in rows]
+
+
 def require_role(user: dict, *roles: str) -> None:
     if user["role"] not in roles:
         allowed = ", ".join(ROLE_LABELS.get(r, r) for r in roles)
@@ -602,6 +706,28 @@ class RockAreaHandler(BaseHTTPRequestHandler):
         self.end_headers()
         if body:
             self.wfile.write(body)
+
+    def _send_raw(self, status: int, data: bytes, content_type: str):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self._cors_headers()
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _read_raw_body(self) -> bytes:
+        length_header = self.headers.get("Content-Length")
+        if not length_header:
+            return b""
+        try:
+            length = int(length_header)
+        except ValueError:
+            raise ApiError(400, "Некорректный Content-Length")
+        if length < 0 or length > MAX_FILE_BYTES:
+            raise ApiError(413, "Файл слишком большой")
+        if length == 0:
+            return b""
+        return self.rfile.read(length)
 
     def _read_json(self) -> dict:
         length_header = self.headers.get("Content-Length")
@@ -666,7 +792,10 @@ class RockAreaHandler(BaseHTTPRequestHandler):
         query = parse_qs(parsed.query)
         try:
             status, payload = self._route(method, path, query)
-            self._send_json(status, payload)
+            if isinstance(payload, RawResponse):
+                self._send_raw(payload.status, payload.data, payload.content_type)
+            else:
+                self._send_json(status, payload)
         except ApiError as exc:
             body = {"error": exc.message}
             body.update(exc.extra)
@@ -774,6 +903,31 @@ class RockAreaHandler(BaseHTTPRequestHandler):
                 return 200, {"user": updated}
             if method == "DELETE":
                 self.state.delete_user(user, user_id)
+                return 204, None
+
+        # --- files (фотографии хаба) ---
+        if method == "GET" and parts == ["api", "files"]:
+            self._auth()
+            return 200, {"files": self.state.list_files()}
+
+        if len(parts) == 3 and parts[:2] == ["api", "files"]:
+            file_id = parts[2]
+            if method == "GET":
+                self._auth()
+                meta, data = self.state.read_file(file_id)
+                return 200, RawResponse(200, data, meta["contentType"])
+            if method == "PUT":
+                user, _ = self._auth()
+                require_role(user, "engineer", "admin")
+                data = self._read_raw_body()
+                meta = self.state.put_file(
+                    user, file_id, data, self.headers.get("Content-Type", "application/octet-stream")
+                )
+                return 200, {"file": meta}
+            if method == "DELETE":
+                user, _ = self._auth()
+                require_role(user, "engineer", "admin")
+                self.state.delete_file(user, file_id)
                 return 204, None
 
         # --- collections ---

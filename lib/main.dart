@@ -13,6 +13,7 @@ import 'features/deformation/deformation_screen.dart';
 import 'features/protodyakonov/protodyakonov_screen.dart';
 import 'features/segmentation/vector_polygon_editor.dart';
 import 'features/files/rockarea_files_screen.dart';
+import 'features/hub/hub_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -206,6 +207,19 @@ class MainMenuScreen extends StatelessWidget {
           Navigator.push(
             context,
             MaterialPageRoute(builder: (_) => const BatchRoutingModuleScreen()),
+          );
+        },
+      ),
+      _ModuleCard(
+        title: 'Хаб лаборатории',
+        subtitle: 'Папки, партии и фотографии с подписями — обмен через сервер',
+        icon: Icons.photo_library_outlined,
+        accent: const Color(0xFF7C3AED),
+        tint: const Color(0xFFF5F3FF),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const HubScreen()),
           );
         },
       ),

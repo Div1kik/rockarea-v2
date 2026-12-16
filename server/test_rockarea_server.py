@@ -326,6 +326,98 @@ class ServerTestCase(unittest.TestCase):
         with self.assertRaises(srv.ApiError):
             state.create_user("cliadmin", "secret123")
 
+    def request_raw(self, method, path, data=None, token=None, content_type=None):
+        url = f"http://127.0.0.1:{self.port}{path}"
+        req = urllib.request.Request(url, data=data, method=method)
+        if data is not None and content_type:
+            req.add_header("Content-Type", content_type)
+        if token:
+            req.add_header("Authorization", f"Bearer {token}")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                return resp.status, resp.read(), resp.headers.get("Content-Type")
+        except urllib.error.HTTPError as err:
+            return err.code, err.read(), err.headers.get("Content-Type")
+
+    def test_hub_files_and_caption_validation(self):
+        self.bootstrap()
+        viewer_token, _ = self.register("hub_viewer")
+        eng_token, _ = self.create_engineer("hub_eng")
+        photo = b"\xff\xd8\xff\xe0fake-jpeg-bytes\x00\x01\x02"
+
+        # viewer не может загружать файлы
+        status, _, _ = self.request_raw("PUT", "/api/files/photo1", photo, viewer_token, "image/jpeg")
+        self.assertEqual(status, 403)
+        # без авторизации нельзя читать
+        status, _, _ = self.request_raw("GET", "/api/files/photo1")
+        self.assertEqual(status, 401)
+
+        # engineer загружает файл
+        status, raw, _ = self.request_raw("PUT", "/api/files/photo1", photo, eng_token, "image/jpeg")
+        self.assertEqual(status, 200, raw)
+        # viewer читает файл
+        status, data, ctype = self.request_raw("GET", "/api/files/photo1", token=viewer_token)
+        self.assertEqual(status, 200)
+        self.assertEqual(data, photo)
+        self.assertEqual(ctype, "image/jpeg")
+        # список файлов
+        status, data = self.request("GET", "/api/files", token=eng_token)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["files"][0]["id"], "photo1")
+        self.assertEqual(data["files"][0]["size"], len(photo))
+
+        # коллекции хаба: папка обязана иметь имя
+        status, _ = self.request(
+            "PUT", "/api/collections/hub_folders/f1", {"payload": {"name": ""}, "updatedAtMs": 1000},
+            token=eng_token,
+        )
+        self.assertEqual(status, 400)
+        status, _ = self.request(
+            "PUT", "/api/collections/hub_folders/f1", {"payload": {"name": "Лаборатория"}, "updatedAtMs": 1000},
+            token=eng_token,
+        )
+        self.assertEqual(status, 200)
+        # партия обязана иметь title и folderId
+        status, _ = self.request(
+            "PUT", "/api/collections/hub_batches/b1", {"payload": {"title": "Партия", "folderId": "f1"}, "updatedAtMs": 1000},
+            token=eng_token,
+        )
+        self.assertEqual(status, 200)
+        status, _ = self.request(
+            "PUT", "/api/collections/hub_batches/b2", {"payload": {"title": "Без папки"}, "updatedAtMs": 1000},
+            token=eng_token,
+        )
+        self.assertEqual(status, 400)
+        # фото в хабе обязано иметь непустую подпись и fileId
+        status, _ = self.request(
+            "PUT", "/api/collections/hub_photos/hp1",
+            {"payload": {"fileId": "photo1", "batchId": "b1", "caption": "   "}, "updatedAtMs": 1000},
+            token=eng_token,
+        )
+        self.assertEqual(status, 400)
+        status, _ = self.request(
+            "PUT", "/api/collections/hub_photos/hp1",
+            {"payload": {"fileId": "photo1", "batchId": "b1", "caption": "Образец 1, общий вид"}, "updatedAtMs": 1000},
+            token=eng_token,
+        )
+        self.assertEqual(status, 200)
+        # viewer не может писать в коллекции хаба
+        status, _ = self.request(
+            "PUT", "/api/collections/hub_photos/hp2",
+            {"payload": {"fileId": "photo1", "batchId": "b1", "caption": "x"}, "updatedAtMs": 1000},
+            token=viewer_token,
+        )
+        self.assertEqual(status, 403)
+
+        # удаление файла: другой engineer — 403, admin — 204
+        eng2_token, _ = self.create_engineer("hub_eng2")
+        status, _, _ = self.request_raw("DELETE", "/api/files/photo1", token=eng2_token)
+        self.assertEqual(status, 403)
+        status, _, _ = self.request_raw("DELETE", "/api/files/photo1", token=self.admin_token)
+        self.assertEqual(status, 204)
+        status, _, _ = self.request_raw("GET", "/api/files/photo1", token=eng_token)
+        self.assertEqual(status, 404)
+
     def test_cors_preflight(self):
         req = urllib.request.Request(
             f"http://127.0.0.1:{self.port}/api/auth/login", method="OPTIONS"

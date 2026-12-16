@@ -14,6 +14,7 @@ import 'package:xml/xml.dart';
 import '../deformation/lithotype_db.dart';
 import '../segmentation/vector_polygon_editor.dart';
 import '../../core/auth_service.dart';
+import '../../core/excel_templates.dart';
 
 enum TestRouteType {
   moisture,
@@ -341,6 +342,13 @@ class ProbeGroup {
   List<RoutedSample> samples;
   String? photoPath;
 
+  // Паспортные данные пробы для выгрузки по шаблонам Excel.
+  String objectName; // Объект (например, ГИ13)
+  String wellNo; // № скважины (например, GT-010)
+  double? intervalFrom; // Интервал, от (м)
+  double? intervalTo; // Интервал, до (м)
+  String seriesCode; // Код/номер серии испытаний (срез, трёхосное)
+
   ProbeGroup({
     required this.id,
     this.code = '',
@@ -350,6 +358,11 @@ class ProbeGroup {
     Set<TestRouteType>? routes,
     List<RoutedSample>? samples,
     this.photoPath,
+    this.objectName = '',
+    this.wellNo = '',
+    this.intervalFrom,
+    this.intervalTo,
+    this.seriesCode = '',
   })  : routes = routes ?? <TestRouteType>{},
         samples = samples ??
             List.generate(
@@ -406,6 +419,11 @@ class ProbeGroup {
       condition: condition,
       plannedCount: plannedCount,
       defaultPressKind: kind,
+      objectName: objectName,
+      wellNo: wellNo,
+      intervalFrom: intervalFrom,
+      intervalTo: intervalTo,
+      seriesCode: seriesCode,
       routes: overrideRoutes != null
           ? Set<TestRouteType>.from(overrideRoutes)
           : Set<TestRouteType>.from(routes),
@@ -429,6 +447,11 @@ class ProbeGroup {
         'routes': routes.map((e) => e.name).toList(),
         'samples': samples.map((e) => e.toJson()).toList(),
         'photoPath': photoPath,
+        'objectName': objectName,
+        'wellNo': wellNo,
+        'intervalFrom': intervalFrom,
+        'intervalTo': intervalTo,
+        'seriesCode': seriesCode,
       };
 
   factory ProbeGroup.fromJson(Map<String, dynamic> json) {
@@ -453,6 +476,11 @@ class ProbeGroup {
       defaultPressKind: parsedKind,
       routes: parsedRoutes,
       photoPath: json['photoPath'] as String?,
+      objectName: json['objectName'] as String? ?? '',
+      wellNo: json['wellNo'] as String? ?? '',
+      intervalFrom: (json['intervalFrom'] as num?)?.toDouble(),
+      intervalTo: (json['intervalTo'] as num?)?.toDouble(),
+      seriesCode: json['seriesCode'] as String? ?? '',
       samples: (json['samples'] as List<dynamic>?)
               ?.map((e) => RoutedSample.fromJson(e as Map<String, dynamic>))
               .toList() ??
@@ -1154,6 +1182,56 @@ class BatchRoutingStorage {
   }) =>
       exportProjectsJson(context: context, projects: [project]);
 
+  /// Выгрузка по лабораторным Excel-шаблонам (7 таблиц: влажность, плотность,
+  /// растяжение, одноосное сжатие, косой срез, трёхосное сжатие, УЗК) в ZIP-архив.
+  static Future<void> exportTemplateExcel({
+    required BuildContext context,
+    required BatchRoutingProject project,
+  }) async {
+    await saveProject(project);
+    final files = BatchTemplateExcelExporter.buildFiles(project);
+    if (files.isEmpty) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Нет данных для выгрузки по шаблонам Excel: заполните пробы и испытания')),
+        );
+      }
+      return;
+    }
+    final archive = Archive();
+    for (final f in files) {
+      final bytes = f.bytes;
+      archive.addFile(ArchiveFile(f.fileName, bytes.length, bytes));
+    }
+    final zipBytes = ZipEncoder().encode(archive) ?? <int>[];
+    final safeName = _safeExportFolder(project.displayBatchName);
+    final file = await _writeExportFile(
+      'Шаблоны_$safeName.zip',
+      zipBytes,
+      dialogTitle: 'Сохранить шаблоны Excel',
+      subFolder: project.displayBatchName,
+    );
+    if (file == null || !context.mounted) return;
+    final isDesktop = _isDesktopPlatform;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFF059669),
+        content: Text('Шаблоны Excel (${files.length}) сохранены:\n${file.path}'),
+        action: SnackBarAction(
+          label: isDesktop ? 'Открыть папку' : 'Поделиться',
+          textColor: Colors.white,
+          onPressed: () async {
+            if (isDesktop) {
+              await _openExportLocation(file.path);
+              return;
+            }
+            await Share.shareXFiles([XFile(file.path)], text: 'Шаблоны Excel — ${project.displayBatchName}');
+          },
+        ),
+      ),
+    );
+  }
+
   static Future<void> exportProjectsXml({
     required BuildContext context,
     required List<BatchRoutingProject> projects,
@@ -1521,6 +1599,8 @@ class BatchRoutingStorage {
       'tpUs',
       'tsUs',
       'dustHeightMm',
+      'intervalFrom',
+      'intervalTo',
     };
     if (doubleKeys.contains(key)) {
       final cleaned = value.replaceAll(',', '.');
@@ -4061,6 +4141,62 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
               spacing: 6,
               runSpacing: 4,
               children: [
+                _probeMetaTextField(
+                  key: ValueKey('probe_obj_${probe.id}'),
+                  label: 'Объект',
+                  hint: 'ГИ13',
+                  width: 96,
+                  initialValue: probe.objectName,
+                  onChanged: (v) {
+                    probe.objectName = v.trim();
+                    _autoSaveSilently();
+                  },
+                ),
+                _probeMetaTextField(
+                  key: ValueKey('probe_well_${probe.id}'),
+                  label: '№ скважины',
+                  hint: 'GT-010',
+                  width: 104,
+                  initialValue: probe.wellNo,
+                  onChanged: (v) {
+                    probe.wellNo = v.trim();
+                    _autoSaveSilently();
+                  },
+                ),
+                _probeMetaNumField(
+                  key: ValueKey('probe_int_from_${probe.id}'),
+                  label: 'Интервал от',
+                  hint: '0,00',
+                  width: 92,
+                  initialValue: probe.intervalFrom,
+                  onChanged: (v) => _mutateAndAutoSave(() => probe.intervalFrom = v),
+                ),
+                _probeMetaNumField(
+                  key: ValueKey('probe_int_to_${probe.id}'),
+                  label: 'Интервал до',
+                  hint: '0,00',
+                  width: 92,
+                  initialValue: probe.intervalTo,
+                  onChanged: (v) => _mutateAndAutoSave(() => probe.intervalTo = v),
+                ),
+                _probeMetaTextField(
+                  key: ValueKey('probe_series_${probe.id}'),
+                  label: 'Код серии',
+                  hint: 'авто',
+                  width: 84,
+                  initialValue: probe.seriesCode,
+                  onChanged: (v) {
+                    probe.seriesCode = v.trim();
+                    _autoSaveSilently();
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
                 _routeChip(probe, TestRouteType.moisture, 'Взвешивание (W)'),
                 _routeChip(probe, TestRouteType.dimensions, 'Обмер (d, h)'),
                 _routeChip(probe, TestRouteType.waterDensity, 'Плотность (вода)'),
@@ -4088,6 +4224,66 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             ],
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _probeMetaTextField({
+    required Key key,
+    required String label,
+    required String hint,
+    required double width,
+    required String initialValue,
+    required ValueChanged<String> onChanged,
+  }) {
+    return SizedBox(
+      width: width,
+      child: TextFormField(
+        key: key,
+        initialValue: initialValue,
+        style: const TextStyle(fontSize: 11.5),
+        decoration: InputDecoration(
+          labelText: label,
+          hintText: hint,
+          border: const OutlineInputBorder(),
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+          labelStyle: const TextStyle(fontSize: 11),
+        ),
+        onChanged: onChanged,
+      ),
+    );
+  }
+
+  Widget _probeMetaNumField({
+    required Key key,
+    required String label,
+    required String hint,
+    required double width,
+    required double? initialValue,
+    required ValueChanged<double?> onChanged,
+  }) {
+    return SizedBox(
+      width: width,
+      child: TextFormField(
+        key: key,
+        initialValue: initialValue != null
+            ? initialValue.toStringAsFixed(2).replaceAll('.', ',')
+            : '',
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        style: const TextStyle(fontSize: 11.5),
+        decoration: InputDecoration(
+          labelText: label,
+          hintText: hint,
+          border: const OutlineInputBorder(),
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+          labelStyle: const TextStyle(fontSize: 11),
+        ),
+        onChanged: (v) {
+          final cleaned = v.trim().replaceAll(',', '.');
+          onChanged(cleaned.isEmpty ? null : double.tryParse(cleaned));
+        },
       ),
     );
   }
@@ -5034,6 +5230,15 @@ class _BatchRoutingEditorScreenState extends State<BatchRoutingEditorScreen>
             ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+              TextButton(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  await _autoSaveSilently();
+                  if (!mounted) return;
+                  await BatchRoutingStorage.exportTemplateExcel(context: context, project: _project);
+                },
+                child: const Text('Excel по шаблонам (ZIP)'),
+              ),
               TextButton(
                 onPressed: () async {
                   Navigator.pop(ctx);
