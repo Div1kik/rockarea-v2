@@ -9,6 +9,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/api_client.dart';
 import '../../core/auth_service.dart';
+import '../../core/photobooth_ocr.dart';
 import '../../core/photobooth_processor.dart';
 import '../../core/photobooth_service.dart';
 import '../../core/test_cipher.dart';
@@ -99,13 +100,92 @@ class _PhotoboothScreenState extends State<PhotoboothScreen> {
     );
   }
 
+  /// Кандидаты-шифры для снятия неоднозначности латиница/кириллица при OCR:
+  /// текущий шифр с экрана ПК + шифры из локальных партий.
+  Future<List<String>> _collectCipherCandidates() async {
+    final out = <String>[];
+    if (_screenCipher.trim().isNotEmpty) out.add(_screenCipher.trim());
+    try {
+      final projects = await BatchRoutingStorage.getProjects();
+      for (final p in projects) {
+        for (final probe in p.probes) {
+          for (final s in probe.samples) {
+            final testCode = TestCipher.testCodeForSample(probe, s);
+            final cipher = TestCipher.sampleCipher(
+              objectName: probe.objectName,
+              probeCode: probe.code,
+              sampleNo: s.sampleNo,
+              testCode: testCode,
+              condition: s.condition,
+            );
+            final cleaned = cipher.startsWith('-') ? cipher.substring(1) : cipher;
+            if (cleaned.isNotEmpty && !out.contains(cleaned)) out.add(cleaned);
+          }
+        }
+      }
+    } catch (_) {
+      // локальные партии недоступны — не критично
+    }
+    return out;
+  }
+
+  Future<String?> _askCipherDialog({String prefill = ''}) async {
+    final ctrl = TextEditingController(text: prefill);
+    String? errorText;
+    final result = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          title: const Text('Шифр не распознан', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Не удалось уверенно прочитать шифр с экрана на фото. Проверьте и при необходимости исправьте его вручную:',
+                style: TextStyle(fontSize: 12, color: Color(0xFF475569), height: 1.35),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: 'Шифр (имя файла) *',
+                  hintText: 'например, N5-1Сw',
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                  errorText: errorText,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+              onPressed: () {
+                final t = ctrl.text.trim();
+                if (t.isEmpty) {
+                  setLocal(() => errorText = 'Укажите шифр');
+                  return;
+                }
+                Navigator.pop(ctx, t);
+              },
+              child: const Text('Сохранить'),
+            ),
+          ],
+        ),
+      ),
+    );
+    ctrl.dispose();
+    return result;
+  }
+
   Future<void> _pickAndProcess({required bool fromGallery}) async {
     if (_processing) return;
-    final cipher = _effectiveCipher();
-    if (cipher.isEmpty) {
-      _snack('Задайте шифр: запустите «Экран шифра» на ПК или введите его в поле выше', error: true);
-      return;
-    }
     Uint8List? bytes;
     try {
       if (_isDesktop) {
@@ -143,21 +223,65 @@ class _PhotoboothScreenState extends State<PhotoboothScreen> {
     });
     await Future<void>.delayed(const Duration(milliseconds: 40));
     try {
+      // 1) Обрезка до подложки и 2) распознавание шифра с экрана на фото.
       final result = PhotoboothProcessor.process(bytes);
+      OcrResult ocr = OcrResult.empty;
+      try {
+        ocr = PhotoboothOcr.recognize(bytes);
+      } catch (_) {
+        ocr = OcrResult.empty;
+      }
+
+      final candidates = await _collectCipherCandidates();
+      String cipher = '';
+      String ocrNote = '';
+      if (ocr.cipher.trim().isNotEmpty) {
+        final resolved = PhotoboothOcr.resolveCipher(ocr.cipher, candidates: candidates);
+        cipher = resolved;
+        ocrNote = ocr.found
+            ? 'Шифр распознан с фото: ${ocr.cipher}${resolved != ocr.cipher ? ' → $resolved' : ''}'
+            : 'Шифр с фото (низкая уверенность): ${ocr.cipher}';
+      }
+      // Если OCR не уверен, а на экране ПК шифр известен — берём его.
+      if (_screenCipher.trim().isNotEmpty && (!ocr.found || cipher.trim().isEmpty)) {
+        if (cipher.trim().isEmpty ||
+            PhotoboothOcr.resolveCipher(ocr.cipher, candidates: [_screenCipher]) == _screenCipher.trim()) {
+          cipher = _screenCipher.trim();
+          ocrNote = 'Шифр взят с экрана ПК: $cipher';
+        }
+      }
+      if (cipher.trim().isEmpty) {
+        cipher = _effectiveCipher();
+      }
+      if (cipher.trim().isEmpty) {
+        if (!mounted) return;
+        final manual = await _askCipherDialog(prefill: ocr.cipher);
+        if (manual == null || manual.trim().isEmpty) {
+          _snack('Сохранение отменено: шифр не указан', error: true);
+          return;
+        }
+        cipher = manual.trim();
+        ocrNote = 'Шифр указан вручную: $cipher';
+      }
+      cipher = cipher.trim();
+      if (mounted) {
+        setState(() {
+          _cipherCtrl.text = cipher;
+        });
+      }
+
       final saved = await PhotoboothService.saveResult(result.bytes, cipher);
       final name = saved.path.replaceAll('\\', '/').split('/').last;
       if (!mounted) return;
       setState(() {
         _lastPreview = result.bytes;
         _lastFileName = name;
-        _lastMessage = result.message;
+        _lastMessage = '$ocrNote\n${result.message}';
         _lastMatDetected = result.matDetected;
       });
       await _loadPhotos();
       _snack(
-        result.matDetected
-            ? 'Готово: $name'
-            : 'Подложка не распознана — фото сохранено целиком: $name',
+        result.matDetected ? 'Готово: $name' : 'Подложка не распознана — фото сохранено целиком: $name',
         error: !result.matDetected,
       );
     } catch (e) {
@@ -369,7 +493,7 @@ class _PhotoboothScreenState extends State<PhotoboothScreen> {
           const Expanded(
             child: Text(
               'Сфотографируйте сцену: сверху — монитор ПК с шифром пробы, ниже — сине-голубая подложка с пробой и линейкой. '
-              'Приложение автоматически обрежет кадр до подложки и сохранит файл с именем, равным шифру с экрана.',
+              'Приложение автоматически распознает шифр с экрана (OCR), обрежет кадр до подложки и сохранит файл с именем-шифром.',
               style: TextStyle(fontSize: 12, color: Color(0xFF475569), height: 1.4),
             ),
           ),

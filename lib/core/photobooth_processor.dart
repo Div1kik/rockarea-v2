@@ -302,6 +302,54 @@ class PhotoboothProcessor {
     return [tl, tr, br, bl];
   }
 
+  /// Выпрямляет четырёхугольную область [quad: TL, TR, BR, BL] в прямоугольник.
+  static img.Image? warpQuad(img.Image src, List<List<double>> quad, {int maxSide = 1200}) {
+    double dist(List<double> a, List<double> b) {
+      final dx = a[0] - b[0];
+      final dy = a[1] - b[1];
+      return math.sqrt(dx * dx + dy * dy);
+    }
+
+    final tl = quad[0];
+    final tr = quad[1];
+    final br = quad[2];
+    final bl = quad[3];
+    double outW = math.max(dist(tl, tr), dist(bl, br));
+    double outH = math.max(dist(tl, bl), dist(tr, br));
+    if (outW < 8 || outH < 8) return null;
+    final double maxDim = math.max(outW, outH);
+    if (maxDim > maxSide) {
+      final double k = maxSide / maxDim;
+      outW *= k;
+      outH *= k;
+    }
+    final int dw = math.max(1, outW.round());
+    final int dh = math.max(1, outH.round());
+    final hMatrix = _solveHomography(
+      dst: [
+        [0, 0],
+        [dw.toDouble(), 0],
+        [dw.toDouble(), dh.toDouble()],
+        [0, dh.toDouble()],
+      ],
+      src: [tl, tr, br, bl],
+    );
+    if (hMatrix == null) return null;
+    final out = img.Image(width: dw, height: dh);
+    for (int v = 0; v < dh; v++) {
+      final double dv = v.toDouble();
+      for (int u = 0; u < dw; u++) {
+        final double du = u.toDouble();
+        final double den = hMatrix[6] * du + hMatrix[7] * dv + 1.0;
+        final double sx = (hMatrix[0] * du + hMatrix[1] * dv + hMatrix[2]) / den;
+        final double sy = (hMatrix[3] * du + hMatrix[4] * dv + hMatrix[5]) / den;
+        final rgb = _sampleBilinear(src, sx, sy);
+        out.setPixelRgb(u, v, rgb[0], rgb[1], rgb[2]);
+      }
+    }
+    return out;
+  }
+
   static PhotoboothProcessResult _fallback(
     img.Image original,
     int w,
