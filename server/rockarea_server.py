@@ -126,6 +126,13 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     created_at_ms INTEGER NOT NULL,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS photobooth_screen (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    cipher TEXT NOT NULL,
+    updated_by INTEGER,
+    updated_at_ms INTEGER NOT NULL
+);
 """
 
 
@@ -721,6 +728,41 @@ class ServerState:
             raise ApiError(404, "Сообщение не найдено")
 
 
+    # --- фотобудка: шифр, отображаемый на экране ПК ---
+
+    def get_photobooth_screen(self) -> dict:
+        row = self.db.query_one("SELECT * FROM photobooth_screen WHERE id = 1")
+        if not row:
+            return {"cipher": "", "updatedAtMs": 0, "updatedBy": None, "updatedByName": None, "updatedByUsername": None}
+        user = (
+            self.db.query_one("SELECT username, display_name FROM users WHERE id = ?", (row["updated_by"],))
+            if row["updated_by"] is not None
+            else None
+        )
+        return {
+            "cipher": row["cipher"],
+            "updatedAtMs": row["updated_at_ms"],
+            "updatedBy": row["updated_by"],
+            "updatedByName": user["display_name"] if user else None,
+            "updatedByUsername": user["username"] if user else None,
+        }
+
+    def set_photobooth_screen(self, actor: dict, cipher: str) -> dict:
+        cipher = (cipher or "").strip()
+        if not cipher:
+            raise ApiError(400, "Шифр не может быть пустым")
+        if len(cipher) > 120:
+            raise ApiError(400, "Шифр слишком длинный (максимум 120 символов)")
+        now = now_ms()
+        with self.db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO photobooth_screen(id, cipher, updated_by, updated_at_ms) VALUES (1, ?, ?, ?)"
+                " ON CONFLICT(id) DO UPDATE SET cipher = excluded.cipher,"
+                " updated_by = excluded.updated_by, updated_at_ms = excluded.updated_at_ms",
+                (cipher, actor["id"], now),
+            )
+        return self.get_photobooth_screen()
+
     # --- файлы (фотографии хаба) ---
 
     def public_file(self, row) -> dict:
@@ -1027,6 +1069,17 @@ class RockAreaHandler(BaseHTTPRequestHandler):
             if method == "DELETE":
                 self.state.delete_user(user, user_id)
                 return 204, None
+
+        # --- фотобудка: экран шифра ---
+        if parts == ["api", "photobooth", "screen"]:
+            user, _ = self._auth()
+            if method == "GET":
+                return 200, {"screen": self.state.get_photobooth_screen()}
+            if method == "PUT":
+                require_role(user, "engineer", "admin")
+                body = self._read_json()
+                screen = self.state.set_photobooth_screen(user, str(body.get("cipher", "")))
+                return 200, {"screen": screen}
 
         # --- чат сотрудников ---
         if parts == ["api", "chat"]:

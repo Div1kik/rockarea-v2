@@ -16,6 +16,7 @@ import 'features/protodyakonov/protodyakonov_screen.dart';
 import 'features/segmentation/vector_polygon_editor.dart';
 import 'features/files/rockarea_files_screen.dart';
 import 'features/hub/hub_screen.dart';
+import 'features/photobooth/photobooth_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -175,6 +176,19 @@ class MainMenuScreen extends StatelessWidget {
           Navigator.push(
             context,
             MaterialPageRoute(builder: (_) => const HubScreen()),
+          );
+        },
+      ),
+      _ModuleCard(
+        title: 'Фотобудка',
+        subtitle: 'Съёмка пробы на подложке: авто-обрезка кадра и имя файла по шифру с экрана',
+        icon: Icons.camera_enhance_outlined,
+        accent: const Color(0xFF0284C7),
+        tint: const Color(0xFFE0F2FE),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const PhotoboothScreen()),
           );
         },
       ),

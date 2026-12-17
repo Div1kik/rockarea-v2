@@ -6,6 +6,7 @@ import 'package:rockarea/core/api_client.dart';
 import 'package:rockarea/core/auth_service.dart';
 import 'package:rockarea/core/hub_migration.dart';
 import 'package:rockarea/core/hub_service.dart';
+import 'package:rockarea/core/photobooth_service.dart';
 import 'package:rockarea/features/batch_routing/batch_routing_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -231,5 +232,41 @@ void main() {
     expect(second.uploadedPhotos, 0);
     expect(second.skippedPhotos, 1);
     expect((await HubService.listPhotos(batches.single.id)).length, 1);
+  }, skip: !pythonAvailable ? 'Python не найден в PATH' : null);
+
+  test('Фотобудка: папка и партия «Фотобудка» создаются автоматически, фото с подписью-шифром', () async {
+    final auth = AuthService.instance;
+    await auth.setServerUrl(baseUrl);
+    await auth.register(username: 'photo_admin', password: 'secret123');
+
+    final target = await PhotoboothService.ensureHubTarget();
+    expect(target.folder.name, 'Фотобудка');
+    expect(target.batch.title, 'Фотобудка');
+    expect(target.batch.folderId, target.folder.id);
+
+    // Повторный вызов не создаёт дублей папки/партии.
+    final again = await PhotoboothService.ensureHubTarget();
+    expect(again.folder.id, target.folder.id);
+    expect(again.batch.id, target.batch.id);
+
+    final photo = await HubService.uploadPhoto(
+      batch: target.batch,
+      bytes: List<int>.generate(64, (i) => i),
+      fileName: 'CK9-130-UCSN-П.jpg',
+      caption: 'CK9-130-UCSN-П',
+      cipher: 'CK9-130-UCSN-П',
+      sourceKey: 'photobooth:CK9-130-UCSN-П.jpg',
+    );
+    expect(photo.caption, 'CK9-130-UCSN-П');
+    expect(photo.cipher, 'CK9-130-UCSN-П');
+    expect(photo.sourceKey, 'photobooth:CK9-130-UCSN-П.jpg');
+
+    final photos = await HubService.listPhotos(target.batch.id);
+    expect(photos.length, 1);
+    expect(photos.single.caption, 'CK9-130-UCSN-П');
+
+    // Экран шифра: инженер/админ устанавливает, любой вошедший читает.
+    await PhotoboothService.pushScreenCipher('CK9-130-UCSN-П');
+    expect(await PhotoboothService.fetchScreenCipher(), 'CK9-130-UCSN-П');
   }, skip: !pythonAvailable ? 'Python не найден в PATH' : null);
 }

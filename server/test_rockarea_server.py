@@ -497,6 +497,35 @@ class ServerTestCase(unittest.TestCase):
         status, data = self.request("GET", "/api/chat", token=viewer_token)
         self.assertEqual(len(data["messages"]), 1)
 
+    def test_photobooth_screen(self):
+        self.bootstrap()
+        viewer_token, _ = self.register("pb_viewer")
+        eng_token, _ = self.create_engineer("pb_eng")
+
+        status, data = self.request("GET", "/api/photobooth/screen", token=viewer_token)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["screen"]["cipher"], "")
+
+        # пустой шифр отклоняется
+        status, _ = self.request("PUT", "/api/photobooth/screen", {"cipher": "  "}, token=eng_token)
+        self.assertEqual(status, 400)
+        # наблюдатель не может менять шифр
+        status, _ = self.request("PUT", "/api/photobooth/screen", {"cipher": "N5-1Сw"}, token=viewer_token)
+        self.assertEqual(status, 403)
+        # инженер устанавливает шифр
+        status, data = self.request("PUT", "/api/photobooth/screen", {"cipher": "N5-1Сw"}, token=eng_token)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["screen"]["cipher"], "N5-1Сw")
+        self.assertEqual(data["screen"]["updatedByUsername"], "pb_eng")
+        # любой авторизованный читает текущий шифр
+        status, data = self.request("GET", "/api/photobooth/screen", token=viewer_token)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["screen"]["cipher"], "N5-1Сw")
+        self.assertIsNotNone(data["screen"]["updatedByName"])
+        # без авторизации нельзя
+        status, _ = self.request("GET", "/api/photobooth/screen")
+        self.assertEqual(status, 401)
+
     def test_cors_preflight(self):
         req = urllib.request.Request(
             f"http://127.0.0.1:{self.port}/api/auth/login", method="OPTIONS"
