@@ -34,7 +34,7 @@ android {
         debug {
             // Постоянный debug-ключ проекта: все сборки (локальные и CI) имеют
             // одинаковую подпись, поэтому APK ставятся обновлением поверх.
-            storeFile rootProject.projectDir.parentFile.file('keystore/rockarea-debug.keystore')
+            storeFile rootProject.file('keystore/rockarea-debug.keystore')
             storePassword 'rockarea'
             keyAlias 'rockarea'
             keyPassword 'rockarea'
